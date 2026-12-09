@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '2.1.2';
+const VERSION = '2.1.3';
 const HERE = __dirname;
 const argv = process.argv.slice(2);
 const cmd = argv[0] || 'help';
@@ -524,19 +524,35 @@ async function cmdAdd() {
 async function cmdLogin() {
   needCredentials();
   const picked = pickAccounts(positional());
+  const out = [];
   for (const acc of picked) {
     const sudah = hasSession(acc);
+    dbg(`${acc.name}: membuka ${path.basename(sessionPath(acc))} (${readSession(sessionPath(acc)).length} char)`);
     try {
       const { client, me, file } = await connectAccount(acc);
       const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || me.id;
-      ok(`${acc.name}: ${sudah ? 'sesi lama dipakai' : 'login baru'} · ${who}${me.phone ? ' · +' + digits(me.phone) : ''} · ${path.basename(file)}`);
+      const row = {
+        akun: acc.name,
+        telegram: who,
+        phone: me.phone ? '+' + digits(me.phone) : '-',
+        sesi: path.basename(file),
+        status: sudah ? 'sesi lama dipakai' : 'login baru',
+      };
+      out.push(row);
+      if (!has('--json')) {
+        ok(`${acc.name}: ${row.status} · ${who}${me.phone ? ' · +' + digits(me.phone) : ''} · ${row.sesi}`);
+      }
       await client.disconnect().catch(() => {});
     } catch (e) {
-      fail(`${acc.name}: ${e.message}`);
+      out.push({ akun: acc.name, status: 'gagal', error: e.message });
+      if (!has('--json')) fail(`${acc.name}: ${e.message}`);
     }
   }
+
+  if (has('--json')) return console.log(JSON.stringify(out, null, 2));
   if (picked.length) {
-    console.log(dim(`\n  ambil initData: node get-initdata.js init${picked.length === 1 ? ' ' + picked[0].name : ''}`));
+    console.log(dim(`\n  login hanya menyiapkan sesi. Ambil initData-nya dengan:`));
+    console.log(`  ${bold(`node get-initdata.js init${picked.length === 1 ? ' ' + picked[0].name : ''}`)}`);
   }
 }
 
@@ -781,8 +797,8 @@ async function main() {
 
   node get-initdata.js add akun2              daftarkan akun baru
   node get-initdata.js add akun2 --phone +62…  sekalian simpan nomornya
-  node get-initdata.js login akun2            login akun itu (nomor + OTP, sekali saja)
-  node get-initdata.js init                   initData SEMUA akun dalam tabel
+  node get-initdata.js login akun2            siapkan sesi akun itu (nomor + OTP, sekali)
+  node get-initdata.js init                   ambil initData SEMUA akun (tabel)
   node get-initdata.js init akun2             initData satu akun
   node get-initdata.js init --full            tabel dengan initData utuh
   node get-initdata.js init --json            keluaran JSON

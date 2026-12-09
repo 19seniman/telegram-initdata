@@ -9,7 +9,7 @@ tabel — satu baris per akun. Tidak ada server perantara, dan initData **tidak*
 │  T E L E G R A M   initData · multi-akun     │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v2.1.2                             │
+│  build    v2.1.3                             │
 └──────────────────────────────────────────────┘
 ```
 
@@ -73,6 +73,9 @@ dipakai semua akun — jadi `.env` tetap satu baris itu, tidak bertambah tiap ak
 akun hanya `accounts.json` (nama + nomor) dan file sesinya.
 
 ## 5. Ambil initData semua akun
+
+> `login` hanya menyiapkan sesi. InitData diambil oleh `init` — dua perintah berbeda.
+
 
 ```bash
 node get-initdata.js init
@@ -172,6 +175,7 @@ mana yang berhasil pada kolom `METODE`.
 
 | Versi | Isi |
 |---|---|
+| 2.1.3 | `login` menerima `--json` & `--debug`, dan mengingatkan bahwa login hanya menyiapkan sesi (initData diambil lewat `init`) |
 | 2.1.2 | mode `--debug` (jejak sesi, bot, tiap strategi) + baris progres per akun |
 | 2.1.1 | tolak `TG_API_ID`/`TG_API_HASH` bernilai contoh + validasi panjang hash; `init` tidak lagi memicu login interaktif (sesi kosong → suruh `login` dulu) |
 | 2.1.0 | nomor per akun di `accounts.json` (`add --phone`), kolom NOMOR di `list`, prioritas `--phone` → akun → `TG_PHONE` |
