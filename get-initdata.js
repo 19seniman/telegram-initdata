@@ -7,10 +7,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 
 // GramJS menulis log [INFO]/[DEBUG] miliknya ke stdout — mengotori output yang dipipe.
 // Saring hanya baris berformat log GramJS; keluaran kita sendiri tidak pernah berbentuk itu.
+// Node 22 memunculkan ExperimentalWarning localStorage dari GramJS — bukan masalah, tapi berisik.
+process.on('warning', (w) => { if (w.name !== 'ExperimentalWarning') console.warn(w.message); });
+
 if (process.env.GRAMJS_LOG !== '1') {
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = (chunk, ...rest) =>
@@ -105,6 +108,25 @@ function ask(question, { hidden = false } = {}) {
     };
     stdin.on('data', onData);
   });
+}
+
+/* ───────────────────── InputPeer → InputUser (wajib) ───────────────────── */
+/**
+ * messages.requestWebView punya dua field berbeda tipe:
+ *   peer: InputPeer   (boleh InputPeerUser)
+ *   bot : InputUser   (HARUS InputUser#f21158c6)
+ * getInputEntity() mengembalikan InputPeerUser#dde8a54c, dan Telegram menolak
+ * objek itu di field bot dengan 400 BOT_INVALID. Jadi harus dikonversi.
+ */
+function asInputUser(Api, peer) {
+  if (!peer) throw new Error('entitas bot kosong');
+  if (peer.userId === undefined || peer.userId === null) {
+    throw new Error('username yang diberikan bukan user/bot (mungkin channel atau grup)');
+  }
+  if (peer instanceof Api.InputUser) return peer;
+  const out = new Api.InputUser({ userId: peer.userId, accessHash: peer.accessHash });
+  if (peer.min) out.min = true;
+  return out;
 }
 
 /* ───────────────────────────── parser initData ───────────────────────────── */
@@ -270,21 +292,47 @@ async function cmdInit() {
   const me = await client.getMe();
   ok(`login sebagai ${me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || me.id}`);
 
-  let peer;
+  let peer, botUser;
   try {
     peer = await client.getInputEntity(BOT);
+    botUser = asInputUser(Api, peer);
   } catch (e) {
     await client.disconnect();
-    die(`bot @${BOT} tidak bisa dibuka: ${e.message}\n  Pastikan kamu sudah /start bot itu, dan username-nya benar.`);
+    die(`@${BOT} tidak bisa dipakai: ${e.message}\n  Pastikan username benar (tanpa @) dan akunmu sudah pernah /start bot itu.`);
   }
 
-  const req = { peer, bot: peer, platform: 'android' };
+  try {
+    const full = await client.getEntity(BOT);
+    if (full.bot !== true) {
+      await client.disconnect();
+      die(`@${BOT} bukan bot (${full.className || 'entitas lain'}). Cek ulang TG_BOT.`);
+    }
+  } catch (e) {
+    if (/bukan bot/.test(e.message)) throw e;
+  }
+
+  const req = { peer, bot: botUser, platform: 'android' };
   if (WEBAPP_URL) req.url = WEBAPP_URL;
   else req.fromBotMenu = true;
   if (START_PARAM) req.startParam = START_PARAM;
 
   const started = Date.now();
-  const res = await withTimeout(client.invoke(new Api.messages.RequestWebView(req)), 'requestWebView');
+  let res;
+  try {
+    res = await withTimeout(client.invoke(new Api.messages.RequestWebView(req)), 'requestWebView');
+  } catch (e) {
+    await client.disconnect();
+    const m = e.message || '';
+    const code = (m.match(/\b(BOT_INVALID|BOT_WEBVIEW_DISABLED|BOT_MENU_DISABLED|URL_INVALID|PEER_ID_INVALID)\b/) || [])[1];
+    const hint = {
+      BOT_INVALID: `Telegram tidak mengenali @${BOT} sebagai bot pada request ini.`,
+      BOT_WEBVIEW_DISABLED: `@${BOT} punya Mini App tapi tidak bisa dibuka lewat menu. Coba: --url <url-webapp>`,
+      BOT_MENU_DISABLED: `@${BOT} tidak punya menu button. Coba: --url <url-webapp>`,
+      URL_INVALID: 'URL web app tidak valid. Cek --url / TG_WEBAPP_URL.',
+      PEER_ID_INVALID: `Akun ini belum pernah membuka chat @${BOT}. Kirim /start dulu.`,
+    }[code];
+    die(hint ? `${m}\n  ${hint}` : m);
+  }
   await client.disconnect();
 
   const parsed = parseWebViewUrl(res.url);
@@ -367,6 +415,21 @@ function selfTest() {
     ['hash terpotong', d.hash.endsWith('…')],
     ['auth_date ISO', /^\d{4}-\d{2}-\d{2} /.test(d.authDate)],
   ];
+  // uji konversi InputPeerUser -> InputUser (sumber 400 BOT_INVALID)
+  try {
+    const { Api } = require('telegram');
+    const peer = new Api.InputPeerUser({ userId: 42, accessHash: 99n });
+    const asUser = asInputUser(Api, peer);
+    checks.push(['bot dikirim sebagai InputUser', asUser instanceof Api.InputUser]);
+    checks.push(['userId/accessHash dipertahankan', String(asUser.userId) === '42' && BigInt(asUser.accessHash) === 99n]);
+    checks.push(['InputUser tidak dibungkus ulang', asInputUser(Api, asUser) === asUser]);
+    let threw = false;
+    try { asInputUser(Api, { className: 'InputPeerChannel' }); } catch { threw = true; }
+    checks.push(['entitas bukan user ditolak', threw]);
+  } catch (e) {
+    checks.push([`konversi InputUser (${e.message})`, false]);
+  }
+
   // uji penulisan .env (mengganti baris lama, tidak menghapus kunci lain)
   const os = require('node:os');
   const tmp = path.join(os.tmpdir(), `gi-env-${process.pid}.env`);

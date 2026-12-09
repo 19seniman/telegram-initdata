@@ -9,7 +9,7 @@ dipakai untuk login ke backend Mini App mana pun. Tidak ada server perantara —
 │  T E L E G R A M   initData helper           │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v1.0.0                             │
+│  build    v1.0.1                             │
 └──────────────────────────────────────────────┘
 ```
 
@@ -101,6 +101,13 @@ tidak bisa dipakai di backend bot lain.
   masa berlakunya. Ambil tepat sebelum dipakai, jangan disimpan berhari-hari.
 - `api_id`/`api_hash` milikmu sendiri — jangan pakai milik orang lain.
 - Script hanya membaca initData. Tidak ada transfer, tidak ada perubahan data di sisi Telegram.
+
+## Riwayat
+
+| Versi | Isi |
+|---|---|
+| 1.0.0 | rilis awal — login MTProto, `RequestWebView`, parser initData, tulis `.env` |
+| 1.0.1 | perbaiki `400 BOT_INVALID`: field `bot` harus `InputUser`, `getInputEntity()` mengembalikan `InputPeerUser`. Tambah pesan error yang menuntun + uji otomatis. |
 
 ## Lisensi
 
