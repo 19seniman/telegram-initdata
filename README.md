@@ -9,7 +9,7 @@ dipakai untuk login ke backend Mini App mana pun. Tidak ada server perantara —
 │  T E L E G R A M   initData helper           │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v1.0.1                             │
+│  build    v1.0.2                             │
 └──────────────────────────────────────────────┘
 ```
 
@@ -71,6 +71,7 @@ node get-initdata.js self-test            # uji parser & penulisan .env, tanpa j
 |---|---|
 | `--bot <username>` | bot pemilik Mini App (tanpa `@`) |
 | `--url <webapp-url>` | URL Mini App kalau bot tidak punya menu button |
+| `--app <nama>` | nama Mini App dari link `t.me/<bot>/<nama>` (mis. `Epsilon`) |
 | `--start-param <data>` | nilai `?startapp=` pada link Mini App |
 | `--phone <+62…>` | nomor Telegram (default: ditanya) |
 | `--code <xxxxx>` | kode OTP (default: ditanya) |

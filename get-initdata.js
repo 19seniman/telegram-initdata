@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 
 // GramJS menulis log [INFO]/[DEBUG] miliknya ke stdout — mengotori output yang dipipe.
 // Saring hanya baris berformat log GramJS; keluaran kita sendiri tidak pernah berbentuk itu.
@@ -110,6 +110,33 @@ function ask(question, { hidden = false } = {}) {
   });
 }
 
+/* ─────────────────── urutan strategi membuka Mini App ─────────────────── */
+/**
+ * Telegram punya dua jalur:
+ *   messages.requestWebView     → menu button / url biasa
+ *   messages.requestAppWebView  → Mini App bernama (t.me/<bot>/<nama>)
+ * Yang salah jalur membalas 400 BOT_INVALID / BOT_MENU_DISABLED.
+ */
+function buildAttempts(ctx) {
+  const { Api, peer, bot, url, app, explicitApp, startParam } = ctx;
+  const extra = startParam ? { startParam } : {};
+  const view = (o) => () => new Api.messages.RequestWebView({ peer, bot, platform: 'android', ...extra, ...o });
+  const appView = () =>
+    new Api.messages.RequestAppWebView({
+      peer,
+      app: new Api.InputBotAppShortName({ botId: bot, shortName: app }),
+      platform: 'android',
+      ...extra,
+    });
+
+  const list = [];
+  if (url) list.push(['requestWebView(url)', view({ url })]);
+  if (app && explicitApp) list.push([`requestAppWebView(${app})`, appView()]);
+  if (!url) list.push(['requestWebView(menu)', view({ fromBotMenu: true })]);
+  if (app && !explicitApp) list.push([`requestAppWebView(${app})`, appView()]);
+  return list;
+}
+
 /* ───────────────────── InputPeer → InputUser (wajib) ───────────────────── */
 /**
  * messages.requestWebView punya dua field berbeda tipe:
@@ -189,6 +216,11 @@ const BOT = (arg('--bot') || ENV.TG_BOT || ENV.EPS_BOT || 'Epsiloncrypto_bot')
   .split(/[/?#]/)[0];
 const WEBAPP_URL = arg('--url') || ENV.TG_WEBAPP_URL || ENV.EPS_WEBAPP_URL || '';
 const START_PARAM = arg('--start-param') || ENV.TG_START_PARAM || '';
+// Mini App "bernama" (link t.me/<bot>/<app>) dibuka lewat messages.requestAppWebView,
+// bukan requestWebView. Nama pendeknya ada di link: t.me/Epsiloncrypto_bot/Epsilon → "Epsilon".
+const APP_FLAG = arg('--app') || ENV.TG_APP || '';
+const AUTO_APP = BOT === 'Epsiloncrypto_bot' ? 'Epsilon' : '';
+const APP = APP_FLAG || AUTO_APP;
 
 function needCredentials() {
   const missing = [];
@@ -311,29 +343,35 @@ async function cmdInit() {
     if (/bukan bot/.test(e.message)) throw e;
   }
 
-  const req = { peer, bot: botUser, platform: 'android' };
-  if (WEBAPP_URL) req.url = WEBAPP_URL;
-  else req.fromBotMenu = true;
-  if (START_PARAM) req.startParam = START_PARAM;
-
   const started = Date.now();
-  let res;
-  try {
-    res = await withTimeout(client.invoke(new Api.messages.RequestWebView(req)), 'requestWebView');
-  } catch (e) {
-    await client.disconnect();
-    const m = e.message || '';
-    const code = (m.match(/\b(BOT_INVALID|BOT_WEBVIEW_DISABLED|BOT_MENU_DISABLED|URL_INVALID|PEER_ID_INVALID)\b/) || [])[1];
-    const hint = {
-      BOT_INVALID: `Telegram tidak mengenali @${BOT} sebagai bot pada request ini.`,
-      BOT_WEBVIEW_DISABLED: `@${BOT} punya Mini App tapi tidak bisa dibuka lewat menu. Coba: --url <url-webapp>`,
-      BOT_MENU_DISABLED: `@${BOT} tidak punya menu button. Coba: --url <url-webapp>`,
-      URL_INVALID: 'URL web app tidak valid. Cek --url / TG_WEBAPP_URL.',
-      PEER_ID_INVALID: `Akun ini belum pernah membuka chat @${BOT}. Kirim /start dulu.`,
-    }[code];
-    die(hint ? `${m}\n  ${hint}` : m);
+  const attempts = buildAttempts({
+    Api, peer, bot: botUser, url: WEBAPP_URL, app: APP, explicitApp: !!APP_FLAG, startParam: START_PARAM,
+  });
+  const errors = [];
+  let res = null;
+  let method = '';
+  for (const [label, make] of attempts) {
+    try {
+      res = await withTimeout(client.invoke(make()), label);
+      method = label;
+      break;
+    } catch (e) {
+      errors.push(`${label}: ${e.message}`);
+    }
   }
   await client.disconnect();
+
+  if (!res) {
+    const code = (errors.join(' ').match(/\b(BOT_INVALID|BOT_WEBVIEW_DISABLED|BOT_MENU_DISABLED|URL_INVALID|PEER_ID_INVALID)\b/) || [])[1];
+    fail('gagal membuka Mini App:');
+    for (const e of errors) console.log('  · ' + e);
+    if (code === 'BOT_INVALID' || code === 'BOT_MENU_DISABLED' || code === 'BOT_WEBVIEW_DISABLED') {
+      warn(`bot ini kemungkinan memakai Mini App bernama. Coba: --app <nama-dari-link t.me/${BOT}/<nama>` +
+        (BOT === 'Epsiloncrypto_bot' ? '> (untuk Epsilon: --app Epsilon)' : '>'));
+    }
+    if (code === 'PEER_ID_INVALID') warn(`akun ini belum pernah membuka chat @${BOT} — kirim /start dulu.`);
+    process.exit(1);
+  }
 
   const parsed = parseWebViewUrl(res.url);
   const d = describe(parsed);
@@ -350,6 +388,7 @@ async function cmdInit() {
       ['query_id', d.queryId],
       ['hash', d.hash],
       ['signature', d.signature],
+      ['metode', method],
       ['webapp', `${d.versi} · ${d.platform}`],
       ['bot', '@' + BOT],
     ];
@@ -415,6 +454,21 @@ function selfTest() {
     ['hash terpotong', d.hash.endsWith('…')],
     ['auth_date ISO', /^\d{4}-\d{2}-\d{2} /.test(d.authDate)],
   ];
+  // uji urutan strategi (requestWebView vs requestAppWebView)
+  try {
+    const { Api } = require('telegram');
+    const base = { Api, peer: {}, bot: {}, startParam: '' };
+    const labels = (c) => buildAttempts({ ...base, ...c }).map(([l]) => l);
+    const a1 = labels({ url: '', app: 'Epsilon', explicitApp: false });
+    checks.push(['default: menu dulu, lalu app', a1[0] === 'requestWebView(menu)' && a1[1] === 'requestAppWebView(Epsilon)']);
+    const a2 = labels({ url: '', app: 'Epsilon', explicitApp: true });
+    checks.push(['--app eksplisit: app lebih dulu', a2[0] === 'requestAppWebView(Epsilon)']);
+    const a3 = labels({ url: 'https://x/', app: '', explicitApp: false });
+    checks.push(['--url: pakai url, tanpa menu', a3.length === 1 && a3[0] === 'requestWebView(url)']);
+  } catch (e) {
+    checks.push([`urutan strategi (${e.message})`, false]);
+  }
+
   // uji konversi InputPeerUser -> InputUser (sumber 400 BOT_INVALID)
   try {
     const { Api } = require('telegram');
@@ -480,6 +534,7 @@ async function main() {
 Opsi:
   --bot <username>     bot pemilik mini app (tanpa @, default Epsiloncrypto_bot)
   --start-param <data> parameter startapp mini app (kalau link-nya pakai ?startapp=)
+  --app <nama>         nama Mini App dari link t.me/<bot>/<nama> (mis. Epsilon)
   --url <webapp-url>   URL mini app (default: menu button bot)
   --phone <+62...>     nomor Telegram (default: tanya)
   --code <xxxxx>       kode OTP (default: tanya)
