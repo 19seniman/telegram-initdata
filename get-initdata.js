@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '2.1.1';
+const VERSION = '2.1.2';
 const HERE = __dirname;
 const argv = process.argv.slice(2);
 const cmd = argv[0] || 'help';
@@ -158,6 +158,9 @@ const START_PARAM = arg('--start-param') || ENV.TG_START_PARAM || '';
 // Mini App "bernama" (link t.me/<bot>/<app>) dibuka lewat requestAppWebView.
 const APP_FLAG = arg('--app') || ENV.TG_APP || '';
 const APP = APP_FLAG || (BOT === 'Epsiloncrypto_bot' ? 'Epsilon' : '');
+
+const DEBUG = has('--debug') || ENV.TG_DEBUG === '1';
+const dbg = (m) => { if (DEBUG) console.error(dim('  · ' + m)); };
 
 const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
 const samePhone = (a, b) => !!digits(a) && !!digits(b) && digits(a) === digits(b);
@@ -431,7 +434,9 @@ async function connectAccount(acc, { allowLogin = true } = {}) {
 
 /* ───────────────────────────── initData per akun ───────────────────────────── */
 async function initForAccount(acc) {
+  dbg(`${acc.name}: sesi ${path.basename(sessionPath(acc))} (${readSession(sessionPath(acc)).length} char)`);
   const { client, Api, me, file } = await connectAccount(acc, { allowLogin: false });
+  dbg(`${acc.name}: login ${me.username ? '@' + me.username : me.id} · bot target @${BOT} · app ${APP || '(menu button)'}`);
   const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || String(me.id);
 
   const wantPhone = arg('--phone') || ENV.TG_PHONE || '';
@@ -458,11 +463,14 @@ async function initForAccount(acc) {
   let method = '';
   for (const [label, make] of attempts) {
     try {
+      dbg(`${acc.name}: coba ${label} …`);
       res = await withTimeout(client.invoke(make()), label);
       method = label;
+      dbg(`${acc.name}: ${label} berhasil`);
       break;
     } catch (e) {
       errors.push(`${label}: ${e.message}`);
+      dbg(`${acc.name}: ${label} gagal — ${e.message}`);
     }
   }
   await client.disconnect().catch(() => {});
@@ -543,8 +551,10 @@ async function cmdInit() {
       errs.push(`${acc.name}: belum login — node get-initdata.js login ${acc.name}`);
       continue;
     }
+    if (DEBUG || ON) console.error(dim(`  › ${acc.name}: mengambil initData…`));
     try {
       rows.push(await initForAccount(acc));
+      dbg(`${acc.name}: initData ${rows[rows.length - 1].initData.length} char`);
     } catch (e) {
       const m = e.message || '';
       const hint = /AUTH_KEY_UNREGISTERED|SESSION_REVOKED|AUTH_KEY_INVALID|USER_DEACTIVATED/.test(m)
@@ -791,6 +801,7 @@ Opsi:
   --password <...>     password 2FA (default: tanya, tersembunyi)
   --force-sms          minta kode lewat SMS
   --force              lanjut walau nomor beda dengan sesi
+  --debug              tampilkan tiap langkah + error asli Telegram
   --quiet, -q          tanpa banner (keluaran TSV: akun<TAB>initData)
   --full               tabel memuat initData apa adanya
   --json               keluaran JSON

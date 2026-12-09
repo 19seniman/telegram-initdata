@@ -9,7 +9,7 @@ tabel — satu baris per akun. Tidak ada server perantara, dan initData **tidak*
 │  T E L E G R A M   initData · multi-akun     │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v2.1.1                             │
+│  build    v2.1.2                             │
 └──────────────────────────────────────────────┘
 ```
 
@@ -119,6 +119,7 @@ node get-initdata.js self-test          # uji parser & strategi, tanpa jaringan
 | `--quiet`, `-q` | tanpa banner; keluaran TSV `akun<TAB>initData` |
 | `--accounts <file>` | file daftar akun (default `accounts.json`) |
 | `--timeout <ms>` | batas tunggu (default 120000) |
+| `--debug` | tampilkan tiap langkah + error asli Telegram (ke stderr) |
 
 Dengan `--quiet` (atau kalau output dipipe) hasilnya baris `akun<TAB>initData`, enak diproses
 script lain:
@@ -171,6 +172,7 @@ mana yang berhasil pada kolom `METODE`.
 
 | Versi | Isi |
 |---|---|
+| 2.1.2 | mode `--debug` (jejak sesi, bot, tiap strategi) + baris progres per akun |
 | 2.1.1 | tolak `TG_API_ID`/`TG_API_HASH` bernilai contoh + validasi panjang hash; `init` tidak lagi memicu login interaktif (sesi kosong → suruh `login` dulu) |
 | 2.1.0 | nomor per akun di `accounts.json` (`add --phone`), kolom NOMOR di `list`, prioritas `--phone` → akun → `TG_PHONE` |
 | 2.0.0 | multi-akun: `add`/`login`/`init`/`list`/`me`/`logout`, tabel per akun, initData tidak lagi ditulis ke `.env`, sesi per akun |
