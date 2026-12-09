@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const HERE = __dirname;
 const argv = process.argv.slice(2);
 const cmd = argv[0] || 'help';
@@ -185,25 +185,33 @@ function needCredentials() {
 }
 
 /* ───────────────────────────── daftar akun ───────────────────────────── */
+function normalizeAccounts(arr) {
+  return (Array.isArray(arr) ? arr : [])
+    .map((a, i) => {
+      if (typeof a === 'string') return { name: a, session: '', phone: '', note: '' };
+      return {
+        name: String(a.name || `akun${i + 1}`),
+        session: a.session || '',
+        phone: a.phone ? '+' + digits(a.phone) : '',
+        note: a.note || '',
+      };
+    })
+    .filter((a) => a.name);
+}
+
 function readAccountsFile() {
   try {
     const raw = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8').replace(/^\uFEFF/, ''));
     const arr = Array.isArray(raw) ? raw : raw.accounts || [];
-    return arr
-      .map((a, i) => (typeof a === 'string' ? { name: a, session: '' } : {
-        name: String(a.name || `akun${i + 1}`),
-        session: a.session || '',
-        note: a.note || '',
-      }))
-      .filter((a) => a.name);
+    return normalizeAccounts(arr);
   } catch {
     return null;
   }
 }
 
 function writeAccountsFile(list) {
-  fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(list.map(({ name, session, note }) =>
-    ({ name, ...(session ? { session } : {}), ...(note ? { note } : {}) })), null, 2) + '\n');
+  fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(list.map(({ name, session, phone, note }) =>
+    ({ name, ...(phone ? { phone } : {}), ...(session ? { session } : {}), ...(note ? { note } : {}) })), null, 2) + '\n');
 }
 
 /** Akun yang dikenal: accounts.json, atau sesi tunggal lama sebagai "akun1". */
@@ -359,7 +367,8 @@ async function connectAccount(acc) {
   client.setLogLevel?.('error');
 
   let lastAuthErr = '';
-  const phone = arg('--phone') || ENV.TG_PHONE || '';
+  // prioritas: --phone → phone di accounts.json → TG_PHONE di .env
+  const phone = arg('--phone') || acc.phone || ENV.TG_PHONE || '';
   const code = arg('--code') || '';
   const pass = arg('--password') || '';
 
@@ -472,10 +481,11 @@ async function cmdAdd() {
   const names = positional();
   if (!names.length) die('sebut nama akun: node get-initdata.js add akun2');
   const list = accounts().slice();
+  const phone = arg('--phone') || '';
   for (const n of names) {
     if (list.some((a) => a.name === n)) { warn(`${n} sudah ada`); continue; }
-    list.push({ name: n });
-    ok(`${n} ditambahkan`);
+    list.push({ name: n, phone: phone ? '+' + digits(phone) : '', session: '', note: '' });
+    ok(`${n} ditambahkan${phone ? ' · +' + digits(phone) : ''}`);
   }
   writeAccountsFile(list);
   ok(`tersimpan di ${path.basename(ACCOUNTS_FILE)} — login: node get-initdata.js login ${names[names.length - 1]}`);
@@ -573,11 +583,11 @@ async function cmdList() {
       size = `${(st.size / 1024).toFixed(1)} KB`;
       mtime = st.mtime.toISOString().replace('T', ' ').slice(0, 16);
     } catch { /* belum ada sesi */ }
-    return [String(i + 1), a.name, path.basename(p), hasSession(a) ? 'login' : 'belum login', size, mtime];
+    return [String(i + 1), a.name, a.phone || '-', path.basename(p), hasSession(a) ? 'login' : 'belum login', size, mtime];
   });
   if (has('--json')) return console.log(JSON.stringify(rows, null, 2));
   console.log('');
-  table(['#', 'AKUN', 'FILE SESI', 'STATUS', 'UKURAN', 'DIUBAH'], rows, ['r']);
+  table(['#', 'AKUN', 'NOMOR', 'FILE SESI', 'STATUS', 'UKURAN', 'DIUBAH'], rows, ['r']);
   console.log('');
 }
 
@@ -651,6 +661,13 @@ function selfTest() {
   checks.push(['nomor kosong tidak dianggap sama', !samePhone('', '628123456789')]);
   checks.push(['slug aman untuk nama file', slug('akun 1/b') === 'akun_1_b']);
 
+  // accounts.json: string maupun objek, nomor dinormalkan
+  const norm = normalizeAccounts(['akunA', { name: 'akunB', phone: '+62 812-3456-7890', session: 'x.txt' }, { phone: '+62811' }]);
+  checks.push(['akun string diterima', norm[0].name === 'akunA' && norm[0].phone === '']);
+  checks.push(['nomor akun dinormalkan', norm[1].phone === '+6281234567890']);
+  checks.push(['field session dipertahankan', norm[1].session === 'x.txt']);
+  checks.push(['akun tanpa nama diberi nomor', norm[2].name === 'akun3']);
+
   try {
     const { Api } = require('telegram');
     const peer = new Api.InputPeerUser({ userId: 42, accessHash: 99n });
@@ -722,6 +739,7 @@ async function main() {
   console.log(`get-initdata.js — initData Mini App Telegram, banyak akun (v${VERSION})
 
   node get-initdata.js add akun2              daftarkan akun baru
+  node get-initdata.js add akun2 --phone +62…  sekalian simpan nomornya
   node get-initdata.js login akun2            login akun itu (nomor + OTP, sekali saja)
   node get-initdata.js init                   initData SEMUA akun dalam tabel
   node get-initdata.js init akun2             initData satu akun

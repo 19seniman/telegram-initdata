@@ -1,4 +1,4 @@
 [
-  { "name": "akun1" },
-  { "name": "akun2", "note": "akun cadangan" }
+  { "name": "akun1", "phone": "+6281234567890" },
+  { "name": "akun2", "phone": "+6281399991111", "note": "akun cadangan" }
 ]

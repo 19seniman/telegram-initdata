@@ -9,7 +9,7 @@ tabel — satu baris per akun. Tidak ada server perantara, dan initData **tidak*
 │  T E L E G R A M   initData · multi-akun     │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v2.0.0                             │
+│  build    v2.1.0                             │
 └──────────────────────────────────────────────┘
 ```
 
@@ -57,6 +57,17 @@ node get-initdata.js login akun2
 
 Tiap login minta nomor + OTP sekali. Setelah itu sesi disimpan di `tg-session-<nama>.txt`
 (mode 600), jadi pemanggilan berikutnya tidak minta OTP lagi.
+
+Kalau nomornya mau disimpan supaya tidak diketik ulang, tambahkan `--phone` saat `add`:
+
+```bash
+node get-initdata.js add akun2 --phone +6281399991111
+node get-initdata.js login akun2        # nomor terisi otomatis, tinggal OTP
+```
+
+**`TG_API_ID`/`TG_API_HASH` tidak per akun.** Keduanya identitas aplikasi dari my.telegram.org dan
+dipakai semua akun — jadi `.env` tetap satu baris itu, tidak bertambah tiap akun. Yang membedakan
+akun hanya `accounts.json` (nama + nomor) dan file sesinya.
 
 ## 5. Ambil initData semua akun
 
@@ -113,6 +124,16 @@ script lain:
 node get-initdata.js init --quiet | while IFS=$'\t' read -r akun data; do echo "$akun → ${#data} char"; done
 ```
 
+## Peran tiap file
+
+| File | Isi | Untuk berapa akun |
+|---|---|---|
+| `.env` | `TG_API_ID`, `TG_API_HASH`, `TG_BOT` | **satu untuk semua** (identitas aplikasi) |
+| `accounts.json` | daftar `name`, `phone` (opsional), `session` (opsional) | semua akun |
+| `tg-session-<nama>.txt` | sesi login akun itu | satu per akun |
+
+Nomor HP dan OTP tidak disimpan sebagai kredensial login — yang menyimpan akses adalah file sesi.
+
 ## Kenapa sesi penting
 
 Sesi tersimpan **selalu dipakai lebih dulu**. Mengganti `TG_API_ID`/`TG_API_HASH` tidak mengganti
@@ -147,6 +168,7 @@ mana yang berhasil pada kolom `METODE`.
 
 | Versi | Isi |
 |---|---|
+| 2.1.0 | nomor per akun di `accounts.json` (`add --phone`), kolom NOMOR di `list`, prioritas `--phone` → akun → `TG_PHONE` |
 | 2.0.0 | multi-akun: `add`/`login`/`init`/`list`/`me`/`logout`, tabel per akun, initData tidak lagi ditulis ke `.env`, sesi per akun |
 | 1.1.0 | sesi per akun (`--account`), tolak `--phone` yang tidak cocok dengan sesi |
 | 1.0.3 | perbaiki `make is not a function` di jalur `requestAppWebView` |
