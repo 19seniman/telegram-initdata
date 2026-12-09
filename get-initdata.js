@@ -7,17 +7,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '1.0.2';
+const VERSION = '1.0.3';
 
 // GramJS menulis log [INFO]/[DEBUG] miliknya ke stdout — mengotori output yang dipipe.
 // Saring hanya baris berformat log GramJS; keluaran kita sendiri tidak pernah berbentuk itu.
 // Node 22 memunculkan ExperimentalWarning localStorage dari GramJS — bukan masalah, tapi berisik.
-process.on('warning', (w) => { if (w.name !== 'ExperimentalWarning') console.warn(w.message); });
+// process.on('warning') tidak mematikan printer bawaan Node, jadi emitWarning yang dibungkus.
+{
+  const emit = process.emitWarning.bind(process);
+  const name = (w, a) => (typeof w === 'object' && w ? w.name : typeof a === 'string' ? a : (a && a.type) || '');
+  process.emitWarning = (w, ...a) => {
+    const n = name(w, a[0]);
+    if (/ExperimentalWarning/.test(n)) return;
+    if (/localStorage is not available/i.test(String(w))) return;
+    return emit(w, ...a);
+  };
+}
 
 if (process.env.GRAMJS_LOG !== '1') {
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = (chunk, ...rest) =>
-    typeof chunk === 'string' && /\[(INFO|DEBUG)\] - /.test(chunk) ? true : write(chunk, ...rest);
+    typeof chunk === 'string' && /\[(INFO|DEBUG|WARN)\] - /.test(chunk) ? true : write(chunk, ...rest);
 }
 
 const HERE = __dirname;
@@ -131,9 +141,9 @@ function buildAttempts(ctx) {
 
   const list = [];
   if (url) list.push(['requestWebView(url)', view({ url })]);
-  if (app && explicitApp) list.push([`requestAppWebView(${app})`, appView()]);
+  if (app && explicitApp) list.push([`requestAppWebView(${app})`, appView]);
   if (!url) list.push(['requestWebView(menu)', view({ fromBotMenu: true })]);
-  if (app && !explicitApp) list.push([`requestAppWebView(${app})`, appView()]);
+  if (app && !explicitApp) list.push([`requestAppWebView(${app})`, appView]);
   return list;
 }
 
@@ -461,6 +471,16 @@ function selfTest() {
     const labels = (c) => buildAttempts({ ...base, ...c }).map(([l]) => l);
     const a1 = labels({ url: '', app: 'Epsilon', explicitApp: false });
     checks.push(['default: menu dulu, lalu app', a1[0] === 'requestWebView(menu)' && a1[1] === 'requestAppWebView(Epsilon)']);
+    // tiap entri WAJIB berupa fungsi (bug v1.0.2: objek request sudah telanjur dibuat)
+    for (const c of [
+      { url: '', app: 'Epsilon', explicitApp: false },
+      { url: '', app: 'Epsilon', explicitApp: true },
+      { url: 'https://x/', app: 'Epsilon', explicitApp: true },
+      { url: 'https://x/', app: '', explicitApp: false },
+    ]) {
+      const allFns = buildAttempts({ ...base, ...c }).every(([, mk]) => typeof mk === 'function');
+      checks.push([`thunk fungsi (${c.url ? 'url' : 'menu'}${c.explicitApp ? '/app' : ''})`, allFns]);
+    }
     const a2 = labels({ url: '', app: 'Epsilon', explicitApp: true });
     checks.push(['--app eksplisit: app lebih dulu', a2[0] === 'requestAppWebView(Epsilon)']);
     const a3 = labels({ url: 'https://x/', app: '', explicitApp: false });

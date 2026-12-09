@@ -9,7 +9,7 @@ dipakai untuk login ke backend Mini App mana pun. Tidak ada server perantara —
 │  T E L E G R A M   initData helper           │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v1.0.2                             │
+│  build    v1.0.3                             │
 └──────────────────────────────────────────────┘
 ```
 
