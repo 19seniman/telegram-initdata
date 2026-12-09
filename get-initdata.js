@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const HERE = __dirname;
 const argv = process.argv.slice(2);
 const cmd = argv[0] || 'help';
@@ -167,20 +167,41 @@ const ACCOUNTS_FILE = path.resolve(HERE, arg('--accounts') || ENV.TG_ACCOUNTS_FI
 const LEGACY_SESSION = path.resolve(HERE, ENV.TG_SESSION_FILE || 'tg-session.txt');
 const sessionPath = (acc) => path.resolve(HERE, acc.session || `tg-session-${slug(acc.name)}.txt`);
 
+// Nilai contoh yang sering ikut tersalin dari pesan bantuan.
+const SAMPLE_IDS = new Set(['1234567', '12345', '123456', '0', '1']);
+const looksSample = (id, hash) =>
+  SAMPLE_IDS.has(String(id)) ||
+  /^abcdef0123456789/i.test(String(hash || '')) ||
+  /^(x+|\.\.\.|<.*>)$/i.test(String(hash || ''));
+
 function needCredentials() {
   const missing = [];
   if (!API_ID) missing.push('TG_API_ID');
   if (!API_HASH) missing.push('TG_API_HASH');
   if (!BOT) missing.push('TG_BOT');
+
+  if (!missing.length && looksSample(API_ID, API_HASH)) {
+    die(
+      `TG_API_ID / TG_API_HASH masih berisi NILAI CONTOH (${API_ID} / ${String(API_HASH).slice(0, 12)}…).\n` +
+        '  Itu hanya ilustrasi dari pesan bantuan, bukan milik akunmu.\n' +
+        '  Telegram akan selalu membalas API_ID_INVALID untuk nilai itu.\n\n' +
+        '  Ambil nilai asli: buka https://my.telegram.org → login nomor → API development tools\n' +
+        '  → Create new application → salin App api_id (angka) dan App api_hash (32 karakter hex).',
+    );
+  }
+  if (!missing.length && !/^[0-9a-f]{32}$/i.test(API_HASH)) {
+    die(`TG_API_HASH harus 32 karakter hex (sekarang ${String(API_HASH).length} karakter). Salin ulang dari my.telegram.org.`);
+  }
   if (!missing.length) return;
+
   die(
     `belum lengkap: ${missing.join(', ')}\n
-  Isi di .env (folder ini):
-    TG_API_ID=1234567              # my.telegram.org → API development tools
-    TG_API_HASH=abcdef0123...      # idem
+  Isi di .env (folder ini), pakai nilai ASLI dari my.telegram.org:
+    TG_API_ID=<angka dari App api_id>
+    TG_API_HASH=<32 karakter dari App api_hash>
     TG_BOT=username_bot            # tanpa @, bot pemilik Mini App
 
-  Atau lewat flag: --api-id 1234567 --api-hash abc... --bot namabot`,
+  Atau lewat flag: --api-id <angka> --api-hash <hex> --bot namabot`,
   );
 }
 
@@ -351,10 +372,13 @@ function telegramLib() {
   }
 }
 
-/** Buka sesi akun. Kalau belum ada sesi, login pakai nomor + OTP. */
-async function connectAccount(acc) {
+/** Buka sesi akun. Kalau belum ada sesi, login pakai nomor + OTP (kecuali allowLogin=false). */
+async function connectAccount(acc, { allowLogin = true } = {}) {
   const { TelegramClient, Api, StringSession } = telegramLib();
   const file = sessionPath(acc);
+  if (!allowLogin && readSession(file).length < 60) {
+    throw new Error(`belum login — jalankan: node get-initdata.js login ${acc.name}`);
+  }
   const client = new TelegramClient(new StringSession(readSession(file)), API_ID, API_HASH, {
     connectionRetries: 3,
     retryDelay: 500,
@@ -407,9 +431,7 @@ async function connectAccount(acc) {
 
 /* ───────────────────────────── initData per akun ───────────────────────────── */
 async function initForAccount(acc) {
-  if (!hasSession(acc)) throw new Error('belum login — jalankan: node get-initdata.js login ' + acc.name);
-
-  const { client, Api, me, file } = await connectAccount(acc);
+  const { client, Api, me, file } = await connectAccount(acc, { allowLogin: false });
   const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || String(me.id);
 
   const wantPhone = arg('--phone') || ENV.TG_PHONE || '';
@@ -524,7 +546,11 @@ async function cmdInit() {
     try {
       rows.push(await initForAccount(acc));
     } catch (e) {
-      errs.push(`${acc.name}: ${e.message}`);
+      const m = e.message || '';
+      const hint = /AUTH_KEY_UNREGISTERED|SESSION_REVOKED|AUTH_KEY_INVALID|USER_DEACTIVATED/.test(m)
+        ? ` — sesi tidak berlaku lagi, login ulang: node get-initdata.js login ${acc.name}`
+        : '';
+      errs.push(`${acc.name}: ${m}${hint}`);
     }
   }
 
@@ -667,6 +693,11 @@ function selfTest() {
   checks.push(['nomor akun dinormalkan', norm[1].phone === '+6281234567890']);
   checks.push(['field session dipertahankan', norm[1].session === 'x.txt']);
   checks.push(['akun tanpa nama diberi nomor', norm[2].name === 'akun3']);
+
+  // nilai contoh dari pesan bantuan harus ditolak
+  checks.push(['contoh api_id terdeteksi', looksSample(1234567, 'abcdef0123456789abcdef0123456789')]);
+  checks.push(['api_hash contoh terdeteksi', looksSample(9999999, 'abcdef0123456789abcdef0123456789')]);
+  checks.push(['nilai asli lolos', !looksSample(28543210, 'b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6')]);
 
   try {
     const { Api } = require('telegram');

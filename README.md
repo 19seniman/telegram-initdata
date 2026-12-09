@@ -9,16 +9,19 @@ tabel — satu baris per akun. Tidak ada server perantara, dan initData **tidak*
 │  T E L E G R A M   initData · multi-akun     │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v2.1.0                             │
+│  build    v2.1.1                             │
 └──────────────────────────────────────────────┘
 ```
 
 ## 1. Ambil `api_id` & `api_hash`
 
 ```bash
-# login pakai nomor Telegram, lalu buat app
-https://my.telegram.org  →  API development tools  →  Create new application
+https://my.telegram.org  →  login nomor  →  API development tools  →  Create new application
 ```
+
+Setelah dibuat, halaman itu menampilkan **App api_id** (deretan angka) dan **App api_hash**
+(32 karakter hex). Salin keduanya apa adanya — jangan pakai angka contoh seperti `1234567`
+(script akan menolaknya dengan pesan khusus, dan Telegram membalas `API_ID_INVALID`).
 
 ## 2. Clone & pasang
 
@@ -168,6 +171,7 @@ mana yang berhasil pada kolom `METODE`.
 
 | Versi | Isi |
 |---|---|
+| 2.1.1 | tolak `TG_API_ID`/`TG_API_HASH` bernilai contoh + validasi panjang hash; `init` tidak lagi memicu login interaktif (sesi kosong → suruh `login` dulu) |
 | 2.1.0 | nomor per akun di `accounts.json` (`add --phone`), kolom NOMOR di `list`, prioritas `--phone` → akun → `TG_PHONE` |
 | 2.0.0 | multi-akun: `add`/`login`/`init`/`list`/`me`/`logout`, tabel per akun, initData tidak lagi ditulis ke `.env`, sesi per akun |
 | 1.1.0 | sesi per akun (`--account`), tolak `--phone` yang tidak cocok dengan sesi |
