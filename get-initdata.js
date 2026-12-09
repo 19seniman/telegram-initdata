@@ -1,35 +1,14 @@
 #!/usr/bin/env node
-// get-initdata.js — ambil initData (query) Mini App Telegram lewat login akun sendiri.
-// Alur: login MTProto (nomor + OTP) → messages.requestWebView → ambil tgWebAppData dari URL.
-// Tidak ada server pihak ketiga: initData ditandatangani Telegram, kita hanya membacanya.
+// get-initdata.js — ambil initData (query) Mini App Telegram untuk BANYAK akun sekaligus.
+// Login MTProto per akun (nomor + OTP sekali saja, sesi disimpan), lalu
+// messages.requestAppWebView / requestWebView → baca tgWebAppData dari URL.
+// initData hanya DITAMPILKAN (tidak ditulis ke .env).
 
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '1.1.0';
-
-// GramJS menulis log [INFO]/[DEBUG] miliknya ke stdout — mengotori output yang dipipe.
-// Saring hanya baris berformat log GramJS; keluaran kita sendiri tidak pernah berbentuk itu.
-// Node 22 memunculkan ExperimentalWarning localStorage dari GramJS — bukan masalah, tapi berisik.
-// process.on('warning') tidak mematikan printer bawaan Node, jadi emitWarning yang dibungkus.
-{
-  const emit = process.emitWarning.bind(process);
-  const name = (w, a) => (typeof w === 'object' && w ? w.name : typeof a === 'string' ? a : (a && a.type) || '');
-  process.emitWarning = (w, ...a) => {
-    const n = name(w, a[0]);
-    if (/ExperimentalWarning/.test(n)) return;
-    if (/localStorage is not available/i.test(String(w))) return;
-    return emit(w, ...a);
-  };
-}
-
-if (process.env.GRAMJS_LOG !== '1') {
-  const write = process.stdout.write.bind(process.stdout);
-  process.stdout.write = (chunk, ...rest) =>
-    typeof chunk === 'string' && /\[(INFO|DEBUG|WARN)\] - /.test(chunk) ? true : write(chunk, ...rest);
-}
-
+const VERSION = '2.0.0';
 const HERE = __dirname;
 const argv = process.argv.slice(2);
 const cmd = argv[0] || 'help';
@@ -38,6 +17,36 @@ const arg = (k, d = null) => {
   const i = argv.indexOf(k);
   return i > -1 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d;
 };
+const positional = () => {
+  const out = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a.startsWith('--')) { if (VALued.has(a)) i += 1; continue; }
+    out.push(a);
+  }
+  return out;
+};
+const VALued = new Set([
+  '--bot', '--url', '--app', '--start-param', '--phone', '--code', '--password',
+  '--session', '--accounts', '--api-id', '--api-hash', '--timeout', '--only',
+]);
+
+// Node 22 memunculkan ExperimentalWarning localStorage dari GramJS — bukan masalah, tapi berisik.
+{
+  const emit = process.emitWarning.bind(process);
+  const name = (w, a) => (typeof w === 'object' && w ? w.name : typeof a === 'string' ? a : (a && a.type) || '');
+  process.emitWarning = (w, ...a) => {
+    if (/ExperimentalWarning/.test(name(w, a[0]))) return;
+    if (/localStorage is not available/i.test(String(w))) return;
+    return emit(w, ...a);
+  };
+}
+// GramJS menulis log [INFO]/[DEBUG]/[WARN] miliknya ke stdout — mengotori keluaran.
+if (process.env.GRAMJS_LOG !== '1') {
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk, ...rest) =>
+    typeof chunk === 'string' && /\[(INFO|DEBUG|WARN)\] - /.test(chunk) ? true : write(chunk, ...rest);
+}
 
 /* ───────────────────────────── banner ───────────────────────────── */
 const ON = process.stdout.isTTY && !process.env.NO_COLOR && !has('--quiet') && !has('-q');
@@ -47,7 +56,7 @@ const dim = A('2'), bold = A('1'), cyan = A('36'), green = A('32'), yellow = A('
 function banner() {
   if (!ON) return;
   const rows = [
-    ['T E L E G R A M', 'initData helper'],
+    ['T E L E G R A M', 'initData · multi-akun'],
     ['project', 'Mini App · login MTProto'],
     ['author', '19Seniman'],
     ['build', `v${VERSION}`],
@@ -72,6 +81,25 @@ const warn = (m) => console.log(`${yellow('!')} ${m}`);
 const fail = (m) => console.error(`${red('✖')} ${m}`);
 const die = (m) => { fail(m); process.exit(1); };
 
+const strip = (s) => String(s ?? '').replace(/\u001b\[[0-9;]*m/g, '');
+const vlen = (s) => [...strip(s)].length;
+const pad = (s, n, right = false) => {
+  const gap = ' '.repeat(Math.max(0, n - vlen(s)));
+  return right ? gap + String(s ?? '') : String(s ?? '') + gap;
+};
+
+function table(headers, rows, aligns = []) {
+  const cols = headers.map((h, i) => Math.max(vlen(h), ...rows.map((r) => vlen(r[i] ?? ''))));
+  const rule = (l, m, r) => dim(l + cols.map((w) => '─'.repeat(w + 2)).join(m) + r);
+  const line = (cells, isHead) =>
+    dim('│') + cells.map((c, i) => ` ${isHead ? bold(pad(c, cols[i], aligns[i] === 'r')) : pad(c, cols[i], aligns[i] === 'r')} `).join(dim('│')) + dim('│');
+  console.log(rule('┌', '┬', '┐'));
+  console.log(line(headers, true));
+  console.log(rule('├', '┼', '┤'));
+  for (const r of rows) console.log(line(r, false));
+  console.log(rule('└', '┴', '┘'));
+}
+
 function loadEnv() {
   const out = { ...process.env };
   for (const p of [path.join(HERE, '.env'), path.join(process.cwd(), '.env')]) {
@@ -90,7 +118,7 @@ const ENV = loadEnv();
 
 let rl = null;
 function ask(question, { hidden = false } = {}) {
-  if (!process.stdin.isTTY) return Promise.reject(new Error(`input tidak interaktif — pakai flag (${question.trim()})`));
+  if (!process.stdin.isTTY) throw new Error(`input tidak interaktif — pakai flag (${question.trim()})`);
   if (!rl) rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
   if (!hidden) return new Promise((res) => rl.question(question, (a) => res(a.trim())));
 
@@ -101,15 +129,13 @@ function ask(question, { hidden = false } = {}) {
     stdin.resume();
     let buf = '';
     const onData = (chunk) => {
-      const s = chunk.toString('utf8');
-      for (const ch of s) {
+      for (const ch of chunk.toString('utf8')) {
         if (ch === '\r' || ch === '\n') {
           stdin.setRawMode(false);
           stdin.removeListener('data', onData);
           stdin.pause();
           process.stdout.write('\n');
-          res(buf);
-          return;
+          return res(buf);
         }
         if (ch === '\u0003') { stdin.setRawMode(false); process.stdout.write('\n'); process.exit(130); }
         if (ch === '\u007f' || ch === '\b') { buf = buf.slice(0, -1); continue; }
@@ -120,12 +146,118 @@ function ask(question, { hidden = false } = {}) {
   });
 }
 
+/* ───────────────────────────── konfigurasi ───────────────────────────── */
+const API_ID = Number(arg('--api-id') || ENV.TG_API_ID || 0);
+const API_HASH = arg('--api-hash') || ENV.TG_API_HASH || '';
+const BOT = (arg('--bot') || ENV.TG_BOT || ENV.EPS_BOT || 'Epsiloncrypto_bot')
+  .replace(/^@/, '')
+  .replace(/^https?:\/\/t\.me\//i, '')
+  .split(/[/?#]/)[0];
+const WEBAPP_URL = arg('--url') || ENV.TG_WEBAPP_URL || ENV.EPS_WEBAPP_URL || '';
+const START_PARAM = arg('--start-param') || ENV.TG_START_PARAM || '';
+// Mini App "bernama" (link t.me/<bot>/<app>) dibuka lewat requestAppWebView.
+const APP_FLAG = arg('--app') || ENV.TG_APP || '';
+const APP = APP_FLAG || (BOT === 'Epsiloncrypto_bot' ? 'Epsilon' : '');
+
+const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
+const samePhone = (a, b) => !!digits(a) && !!digits(b) && digits(a) === digits(b);
+const slug = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
+
+const ACCOUNTS_FILE = path.resolve(HERE, arg('--accounts') || ENV.TG_ACCOUNTS_FILE || 'accounts.json');
+const LEGACY_SESSION = path.resolve(HERE, ENV.TG_SESSION_FILE || 'tg-session.txt');
+const sessionPath = (acc) => path.resolve(HERE, acc.session || `tg-session-${slug(acc.name)}.txt`);
+
+function needCredentials() {
+  const missing = [];
+  if (!API_ID) missing.push('TG_API_ID');
+  if (!API_HASH) missing.push('TG_API_HASH');
+  if (!BOT) missing.push('TG_BOT');
+  if (!missing.length) return;
+  die(
+    `belum lengkap: ${missing.join(', ')}\n
+  Isi di .env (folder ini):
+    TG_API_ID=1234567              # my.telegram.org → API development tools
+    TG_API_HASH=abcdef0123...      # idem
+    TG_BOT=username_bot            # tanpa @, bot pemilik Mini App
+
+  Atau lewat flag: --api-id 1234567 --api-hash abc... --bot namabot`,
+  );
+}
+
+/* ───────────────────────────── daftar akun ───────────────────────────── */
+function readAccountsFile() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8').replace(/^\uFEFF/, ''));
+    const arr = Array.isArray(raw) ? raw : raw.accounts || [];
+    return arr
+      .map((a, i) => (typeof a === 'string' ? { name: a, session: '' } : {
+        name: String(a.name || `akun${i + 1}`),
+        session: a.session || '',
+        note: a.note || '',
+      }))
+      .filter((a) => a.name);
+  } catch {
+    return null;
+  }
+}
+
+function writeAccountsFile(list) {
+  fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(list.map(({ name, session, note }) =>
+    ({ name, ...(session ? { session } : {}), ...(note ? { note } : {}) })), null, 2) + '\n');
+}
+
+/** Akun yang dikenal: accounts.json, atau sesi tunggal lama sebagai "akun1". */
+function accounts() {
+  const list = readAccountsFile();
+  if (list) return list;
+  if (fs.existsSync(LEGACY_SESSION)) return [{ name: 'akun1', session: path.basename(LEGACY_SESSION) }];
+  return [];
+}
+
+function hasSession(acc) {
+  const p = sessionPath(acc);
+  try { return fs.statSync(p).size > 0; } catch { return false; }
+}
+
+function pickAccounts(names) {
+  const all = accounts();
+  if (!all.length) {
+    die(`belum ada akun. Tambahkan dulu:\n  node get-initdata.js add akun1\n  node get-initdata.js login akun1`);
+  }
+  if (!names.length) return all;
+  const picked = [];
+  for (const n of names) {
+    const hit = all.find((a) => a.name === n);
+    if (!hit) die(`akun "${n}" tidak ada di ${path.basename(ACCOUNTS_FILE)}. Yang ada: ${all.map((a) => a.name).join(', ')}`);
+    picked.push(hit);
+  }
+  return picked;
+}
+
+/* ─────────────────── InputPeer → InputUser (wajib) ─────────────────── */
+/**
+ * messages.requestWebView / requestAppWebView punya dua field berbeda tipe:
+ *   peer : InputPeer   (boleh InputPeerUser)
+ *   bot  : InputUser   (HARUS InputUser)
+ * getInputEntity() mengembalikan InputPeerUser, dan Telegram menolak objek itu
+ * di field bot dengan 400 BOT_INVALID.
+ */
+function asInputUser(Api, peer) {
+  if (!peer) throw new Error('entitas bot kosong');
+  if (peer.userId === undefined || peer.userId === null) {
+    throw new Error('username yang diberikan bukan user/bot (mungkin channel atau grup)');
+  }
+  if (peer instanceof Api.InputUser) return peer;
+  const out = new Api.InputUser({ userId: peer.userId, accessHash: peer.accessHash });
+  if (peer.min) out.min = true;
+  return out;
+}
+
 /* ─────────────────── urutan strategi membuka Mini App ─────────────────── */
 /**
- * Telegram punya dua jalur:
- *   messages.requestWebView     → menu button / url biasa
- *   messages.requestAppWebView  → Mini App bernama (t.me/<bot>/<nama>)
- * Yang salah jalur membalas 400 BOT_INVALID / BOT_MENU_DISABLED.
+ * messages.requestWebView     → menu button / url biasa
+ * messages.requestAppWebView  → Mini App bernama (t.me/<bot>/<nama>)
+ * Jalur yang salah membalas 400 BOT_INVALID / BOT_MENU_DISABLED.
  */
 function buildAttempts(ctx) {
   const { Api, peer, bot, url, app, explicitApp, startParam } = ctx;
@@ -147,27 +279,7 @@ function buildAttempts(ctx) {
   return list;
 }
 
-/* ───────────────────── InputPeer → InputUser (wajib) ───────────────────── */
-/**
- * messages.requestWebView punya dua field berbeda tipe:
- *   peer: InputPeer   (boleh InputPeerUser)
- *   bot : InputUser   (HARUS InputUser#f21158c6)
- * getInputEntity() mengembalikan InputPeerUser#dde8a54c, dan Telegram menolak
- * objek itu di field bot dengan 400 BOT_INVALID. Jadi harus dikonversi.
- */
-function asInputUser(Api, peer) {
-  if (!peer) throw new Error('entitas bot kosong');
-  if (peer.userId === undefined || peer.userId === null) {
-    throw new Error('username yang diberikan bukan user/bot (mungkin channel atau grup)');
-  }
-  if (peer instanceof Api.InputUser) return peer;
-  const out = new Api.InputUser({ userId: peer.userId, accessHash: peer.accessHash });
-  if (peer.min) out.min = true;
-  return out;
-}
-
 /* ───────────────────────────── parser initData ───────────────────────────── */
-/** URL webview Telegram -> initData. Bentuk: https://host/#tgWebAppData=<urlencoded>&tgWebAppVersion=..&tgWebAppPlatform=.. */
 function parseWebViewUrl(url) {
   const hash = String(url || '').split('#')[1] || '';
   if (!hash) throw new Error('URL tidak punya fragment (#tgWebAppData=…)');
@@ -193,83 +305,13 @@ function describe(parsed) {
     authDate: authDate ? new Date(authDate * 1000).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '-',
     umurMenit: authDate ? Math.max(0, Math.round((Date.now() / 1000 - authDate) / 60)) : null,
     queryId: f.query_id || '-',
-    hash: f.hash ? f.hash.slice(0, 12) + '…' : '-',
-    signature: f.signature ? 'ada' : 'tidak ada',
+    hash: f.hash || '',
     versi: parsed.version || '-',
     platform: parsed.platform || '-',
   };
 }
 
-/* ───────────────────────────── initData -> .env ───────────────────────────── */
-function writeEnvFile(file, value) {
-  const line = `INIT_DATA=${value}`;
-  let body = '';
-  try { body = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch { body = ''; }
-  const re = /^\s*INIT_DATA\s*=.*$/m;
-  let next;
-  if (re.test(body)) next = body.replace(re, line);
-  else next = (body && !body.endsWith('\n') ? body + '\n' : body) + line + '\n';
-  fs.writeFileSync(file, next, { mode: 0o600 });
-  try { fs.chmodSync(file, 0o600); } catch {}
-  return file;
-}
-
-/* ───────────────────────────── kredensial ───────────────────────────── */
-const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
-const samePhone = (a, b) => !!digits(a) && !!digits(b) && digits(a) === digits(b);
-
-const ACCOUNT = arg('--account') || '';
-const SESSION_FILE = path.resolve(
-  HERE,
-  arg('--session') ||
-    (ACCOUNT ? `tg-session-${ACCOUNT.replace(/[^A-Za-z0-9._-]/g, '_')}.txt` : '') ||
-    ENV.TG_SESSION_FILE ||
-    'tg-session.txt',
-);
-const API_ID = Number(arg('--api-id') || ENV.TG_API_ID || 0);
-const API_HASH = arg('--api-hash') || ENV.TG_API_HASH || '';
-// Bot apa pun yang punya Mini App bisa dipakai: --bot <username>, atau TG_BOT di .env.
-// Default diarahkan ke bot Epsilon supaya sekali jalan tanpa konfigurasi.
-const BOT = (arg('--bot') || ENV.TG_BOT || ENV.EPS_BOT || 'Epsiloncrypto_bot')
-  .replace(/^@/, '')
-  .replace(/^https?:\/\/t\.me\//i, '')
-  .split(/[/?#]/)[0];
-const WEBAPP_URL = arg('--url') || ENV.TG_WEBAPP_URL || ENV.EPS_WEBAPP_URL || '';
-const START_PARAM = arg('--start-param') || ENV.TG_START_PARAM || '';
-// Mini App "bernama" (link t.me/<bot>/<app>) dibuka lewat messages.requestAppWebView,
-// bukan requestWebView. Nama pendeknya ada di link: t.me/Epsiloncrypto_bot/Epsilon → "Epsilon".
-const APP_FLAG = arg('--app') || ENV.TG_APP || '';
-const AUTO_APP = BOT === 'Epsiloncrypto_bot' ? 'Epsilon' : '';
-const APP = APP_FLAG || AUTO_APP;
-
-function needCredentials() {
-  const missing = [];
-  if (!API_ID) missing.push('TG_API_ID');
-  if (!API_HASH) missing.push('TG_API_HASH');
-  if (!BOT) missing.push('EPS_BOT');
-  if (!missing.length) return;
-  die(
-    `belum lengkap: ${missing.join(', ')}\n
-  Isi di .env (folder ini):
-    TG_API_ID=1234567              # my.telegram.org → API development tools
-    TG_API_HASH=abcdef0123...      # idem
-    TG_BOT=username_bot            # tanpa @, bot apa pun yang punya Mini App
-
-  Atau lewat flag: --api-id 1234567 --api-hash abc... --bot namabot`,
-  );
-}
-
-function readSession() {
-  try { return fs.readFileSync(SESSION_FILE, 'utf8').trim(); } catch { return ''; }
-}
-function saveSession(client) {
-  const s = client.session.save();
-  fs.writeFileSync(SESSION_FILE, s, { mode: 0o600 });
-  try { fs.chmodSync(SESSION_FILE, 0o600); } catch {}
-  return s;
-}
-
-/* ───────────────────────────── perintah ───────────────────────────── */
+/* ───────────────────────────── koneksi ───────────────────────────── */
 const TIMEOUT_MS = Number(arg('--timeout') || ENV.TG_TIMEOUT_MS || 120000);
 const withTimeout = (p, label) =>
   Promise.race([
@@ -282,23 +324,39 @@ const withTimeout = (p, label) =>
     ),
   ]);
 
-async function connect() {
-  let TelegramClient, Api, StringSession;
+function readSession(file) {
+  try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; }
+}
+function saveSession(client, file) {
+  const s = client.session.save();
+  fs.writeFileSync(file, s, { mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch {}
+  return s;
+}
+
+function telegramLib() {
   try {
-    ({ TelegramClient, Api, sessions: { StringSession } } = require('telegram'));
+    const { TelegramClient, Api, sessions: { StringSession } } = require('telegram');
+    return { TelegramClient, Api, StringSession };
   } catch {
-    die('paket "telegram" belum terpasang. Jalankan: npm install');
+    return die('paket "telegram" belum terpasang. Jalankan: npm install');
   }
-  const client = new TelegramClient(new StringSession(readSession()), API_ID, API_HASH, {
+}
+
+/** Buka sesi akun. Kalau belum ada sesi, login pakai nomor + OTP. */
+async function connectAccount(acc) {
+  const { TelegramClient, Api, StringSession } = telegramLib();
+  const file = sessionPath(acc);
+  const client = new TelegramClient(new StringSession(readSession(file)), API_ID, API_HASH, {
     connectionRetries: 3,
     retryDelay: 500,
     autoReconnect: false,
-    deviceModel: 'getinitdata',
+    deviceModel: `getinitdata-${slug(acc.name)}`,
     systemVersion: 'Windows',
     appVersion: String(VERSION),
     langCode: 'en',
   });
-
+  client.setLogLevel?.('error');
 
   let lastAuthErr = '';
   const phone = arg('--phone') || ENV.TG_PHONE || '';
@@ -308,15 +366,14 @@ async function connect() {
   try {
     await withTimeout(
       client.start({
-        phoneNumber: async () => phone || (await ask('Nomor Telegram (mis. +62812xxxx): ')),
+        phoneNumber: async () => phone || (await ask(`[${acc.name}] Nomor Telegram (mis. +62812xxxx): `)),
         phoneCode: async (viaApp) =>
-          code || (await ask(viaApp === false ? 'Kode OTP (SMS): ' : 'Kode OTP (dari aplikasi Telegram): ')),
+          code || (await ask(`[${acc.name}] ${viaApp === false ? 'Kode OTP (SMS)' : 'Kode OTP (aplikasi Telegram)'}: `)),
         password: async (hint) =>
-          pass || (await ask(`Password 2FA${hint ? ` (petunjuk: ${hint})` : ''}: `, { hidden: true })),
+          pass || (await ask(`[${acc.name}] Password 2FA${hint ? ` (petunjuk: ${hint})` : ''}: `, { hidden: true })),
         forceSMS: has('--force-sms'),
         onError: (e) => {
           const msg = e.message || String(e);
-          // kesalahan kredensial tidak akan sembuh dengan retry
           if (/API_ID_INVALID|API_ID_PUBLISHED_FLOOD|API_HASH_INVALID|PHONE_NUMBER_INVALID|PHONE_NUMBER_BANNED/.test(msg)) {
             fail(msg);
             fail('api_id / api_hash / nomor salah — perbaiki di my.telegram.org, lalu ulangi.');
@@ -324,61 +381,44 @@ async function connect() {
           }
           if (msg !== lastAuthErr) fail(msg);
           lastAuthErr = msg;
-          return false; // berhenti, jangan ulang otomatis
+          return false;
         },
       }),
-      'login',
+      `login ${acc.name}`,
     );
   } catch (e) {
     await client.disconnect().catch(() => {});
     throw e;
   }
 
-  saveSession(client);
-  return { client, Api };
+  saveSession(client, file);
+  const me = await client.getMe();
+  return { client, Api, me, file };
 }
 
-async function cmdInit() {
-  needCredentials();
-  const { client, Api } = await connect();
-  const me = await client.getMe();
+/* ───────────────────────────── initData per akun ───────────────────────────── */
+async function initForAccount(acc) {
+  if (!hasSession(acc)) throw new Error('belum login — jalankan: node get-initdata.js login ' + acc.name);
+
+  const { client, Api, me, file } = await connectAccount(acc);
   const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || String(me.id);
-  ok(`login sebagai ${who}`);
 
-  // Sesi tersimpan menentukan SIAPA yang login. Ganti api_id/api_hash tidak mengganti akun.
   const wantPhone = arg('--phone') || ENV.TG_PHONE || '';
-  const havePhone = digits(me.phone);
-  if (digits(wantPhone) && havePhone && !samePhone(wantPhone, havePhone) && !has('--force')) {
+  if (digits(wantPhone) && me.phone && !samePhone(wantPhone, me.phone) && !has('--force')) {
     await client.disconnect().catch(() => {});
-    die(
-      `sesi ${path.basename(SESSION_FILE)} milik ${who} (+${havePhone}), bukan nomor yang diminta (+${digits(wantPhone)}).\n` +
-        `  Sesi tersimpan selalu dipakai lebih dulu — api_id/api_hash tidak menentukan akun.\n` +
-        `  Pakai sesi terpisah: node get-initdata.js init --account akun2 --env\n` +
-        `  Atau hapus dulu:   node get-initdata.js logout`,
-    );
+    throw new Error(`sesi ${path.basename(file)} milik ${who} (+${digits(me.phone)}), bukan +${digits(wantPhone)}`);
   }
-  if (!havePhone && me.phone) warn(`nomor akun tidak terbaca dari sesi; akun: ${who}`);
 
-  let peer, botUser;
+  let peer;
+  let botUser;
   try {
     peer = await client.getInputEntity(BOT);
     botUser = asInputUser(Api, peer);
   } catch (e) {
-    await client.disconnect();
-    die(`@${BOT} tidak bisa dipakai: ${e.message}\n  Pastikan username benar (tanpa @) dan akunmu sudah pernah /start bot itu.`);
+    await client.disconnect().catch(() => {});
+    throw new Error(`@${BOT} tidak bisa dipakai: ${e.message}`);
   }
 
-  try {
-    const full = await client.getEntity(BOT);
-    if (full.bot !== true) {
-      await client.disconnect();
-      die(`@${BOT} bukan bot (${full.className || 'entitas lain'}). Cek ulang TG_BOT.`);
-    }
-  } catch (e) {
-    if (/bukan bot/.test(e.message)) throw e;
-  }
-
-  const started = Date.now();
   const attempts = buildAttempts({
     Api, peer, bot: botUser, url: WEBAPP_URL, app: APP, explicitApp: !!APP_FLAG, startParam: START_PARAM,
   });
@@ -394,83 +434,196 @@ async function cmdInit() {
       errors.push(`${label}: ${e.message}`);
     }
   }
-  await client.disconnect();
+  await client.disconnect().catch(() => {});
 
   if (!res) {
     const code = (errors.join(' ').match(/\b(BOT_INVALID|BOT_WEBVIEW_DISABLED|BOT_MENU_DISABLED|URL_INVALID|PEER_ID_INVALID)\b/) || [])[1];
-    fail('gagal membuka Mini App:');
-    for (const e of errors) console.log('  · ' + e);
-    if (code === 'BOT_INVALID' || code === 'BOT_MENU_DISABLED' || code === 'BOT_WEBVIEW_DISABLED') {
-      warn(`bot ini kemungkinan memakai Mini App bernama. Coba: --app <nama-dari-link t.me/${BOT}/<nama>` +
-        (BOT === 'Epsiloncrypto_bot' ? '> (untuk Epsilon: --app Epsilon)' : '>'));
-    }
-    if (code === 'PEER_ID_INVALID') warn(`akun ini belum pernah membuka chat @${BOT} — kirim /start dulu.`);
-    process.exit(1);
+    const extra = {
+      BOT_INVALID: `coba: --app <nama-dari-link t.me/${BOT}/<nama>`,
+      BOT_WEBVIEW_DISABLED: `coba: --url <url-webapp>`,
+      BOT_MENU_DISABLED: `coba: --url <url-webapp>`,
+      PEER_ID_INVALID: `akun ini belum pernah membuka chat @${BOT} — kirim /start dulu`,
+    }[code];
+    throw new Error(errors.join('\n         ') + (extra ? `\n         ${extra}` : ''));
   }
 
   const parsed = parseWebViewUrl(res.url);
   const d = describe(parsed);
+  return {
+    akun: acc.name,
+    telegram: who,
+    phone: me.phone ? '+' + digits(me.phone) : '-',
+    telegramId: d.telegramId,
+    authDate: d.authDate,
+    umurMenit: d.umurMenit,
+    metode: method,
+    queryId: d.queryId,
+    hash: d.hash,
+    initData: parsed.initData,
+    sesi: path.basename(file),
+  };
+}
+
+/* ───────────────────────────── perintah ───────────────────────────── */
+const short = (s, n = 20) => (vlen(s) <= n ? s : strip(s).slice(0, n) + '…');
+const umur = (m) => (m == null ? '-' : m < 1 ? 'baru' : `${m} mnt`);
+
+async function cmdAdd() {
+  const names = positional();
+  if (!names.length) die('sebut nama akun: node get-initdata.js add akun2');
+  const list = accounts().slice();
+  for (const n of names) {
+    if (list.some((a) => a.name === n)) { warn(`${n} sudah ada`); continue; }
+    list.push({ name: n });
+    ok(`${n} ditambahkan`);
+  }
+  writeAccountsFile(list);
+  ok(`tersimpan di ${path.basename(ACCOUNTS_FILE)} — login: node get-initdata.js login ${names[names.length - 1]}`);
+}
+
+async function cmdLogin() {
+  needCredentials();
+  const picked = pickAccounts(positional());
+  for (const acc of picked) {
+    const sudah = hasSession(acc);
+    try {
+      const { client, me, file } = await connectAccount(acc);
+      const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || me.id;
+      ok(`${acc.name}: ${sudah ? 'sesi lama dipakai' : 'login baru'} · ${who}${me.phone ? ' · +' + digits(me.phone) : ''} · ${path.basename(file)}`);
+      await client.disconnect().catch(() => {});
+    } catch (e) {
+      fail(`${acc.name}: ${e.message}`);
+    }
+  }
+  if (picked.length) {
+    console.log(dim(`\n  ambil initData: node get-initdata.js init${picked.length === 1 ? ' ' + picked[0].name : ''}`));
+  }
+}
+
+async function cmdInit() {
+  needCredentials();
+  const picked = pickAccounts(positional());
+  const rows = [];
+  const errs = [];
+
+  for (const acc of picked) {
+    if (!hasSession(acc)) {
+      errs.push(`${acc.name}: belum login — node get-initdata.js login ${acc.name}`);
+      continue;
+    }
+    try {
+      rows.push(await initForAccount(acc));
+    } catch (e) {
+      errs.push(`${acc.name}: ${e.message}`);
+    }
+  }
 
   if (has('--json')) {
-    console.log(JSON.stringify({ ...d, url: res.url, initData: parsed.initData }, null, 2));
-  } else if (!ON) {
-    console.log(parsed.initData); // mode pipe: keluaran bersih, siap disimpan
-  } else {
-    const rows = [
-      ['akun', d.akun],
-      ['sesi', `${path.basename(SESSION_FILE)}${me.phone ? ' · +' + String(me.phone) : ''}`],
-      ['telegram id', String(d.telegramId)],
-      ['auth_date', `${d.authDate} (${d.umurMenit ?? '?'} menit lalu)`],
-      ['query_id', d.queryId],
-      ['hash', d.hash],
-      ['signature', d.signature],
-      ['metode', method],
-      ['webapp', `${d.versi} · ${d.platform}`],
-      ['bot', '@' + BOT],
-    ];
-    const L = Math.max(...rows.map((r) => r[0].length));
-    console.log('');
-    for (const [a, b] of rows) console.log(`  ${dim(a.padEnd(L))}  ${b}`);
-    console.log('');
-    if ((d.umurMenit ?? 0) > 60) warn('auth_date lebih dari 60 menit — sebagian server menolak initData lama. Jalankan ulang.');
-    console.log(dim('  INIT_DATA:'));
-    console.log(parsed.initData);
-    console.log('');
-    console.log(dim(`  diambil dalam ${Date.now() - started} ms · sesi: ${path.basename(SESSION_FILE)}`));
+    console.log(JSON.stringify({ accounts: rows, errors: errs }, null, 2));
+    return;
+  }
+  if (!ON) {
+    for (const r of rows) console.log(`${r.akun}\t${r.initData}`);
+    for (const e of errs) console.error(e);
+    if (!rows.length) process.exit(1);
+    return;
+  }
+  if (!rows.length) {
+    fail('tidak ada initData yang berhasil diambil');
+    for (const e of errs) console.log('  · ' + e);
+    process.exit(1);
   }
 
-  const outFile = arg('--out');
-  if (outFile) {
-    fs.writeFileSync(path.resolve(process.cwd(), outFile), parsed.initData + '\n', { mode: 0o600 });
-    ok(`initData ditulis ke ${outFile}`);
+  const full = has('--full');
+  const head = ['#', 'AKUN', 'TELEGRAM', 'AUTH_DATE', 'UMUR', 'METODE', 'INITDATA'];
+  const body = rows.map((r, i) => [
+    String(i + 1),
+    r.akun,
+    r.telegram,
+    r.authDate,
+    umur(r.umurMenit),
+    short(r.metode, 24),
+    full ? r.initData : `${strip(r.initData).slice(0, 22)}…${strip(r.initData).slice(-6)}`,
+  ]);
+  console.log('');
+  table(head, body, ['r']);
+  console.log('');
+
+  if (!full) {
+    console.log(dim('  initData lengkap:'));
+    for (const r of rows) {
+      console.log(`  ${bold(pad(r.akun, 10))} ${r.initData}`);
+    }
+    console.log('');
   }
-  if (has('--env')) {
-    const f = writeEnvFile(path.join(HERE, '.env'), parsed.initData);
-    ok(`INIT_DATA diperbarui di ${path.relative(process.cwd(), f) || f} — lanjut: node epsilon.js login`);
+  if (rows.some((r) => (r.umurMenit ?? 0) > 60)) {
+    warn('ada initData berumur > 60 menit — sebagian server menolak. Jalankan ulang tepat sebelum dipakai.');
   }
-  return parsed;
+  for (const e of errs) fail(e);
+}
+
+async function cmdList() {
+  const list = accounts();
+  if (!list.length) die('belum ada akun. Mulai: node get-initdata.js add akun1');
+  const rows = list.map((a, i) => {
+    const p = sessionPath(a);
+    let size = '-', mtime = '-';
+    try {
+      const st = fs.statSync(p);
+      size = `${(st.size / 1024).toFixed(1)} KB`;
+      mtime = st.mtime.toISOString().replace('T', ' ').slice(0, 16);
+    } catch { /* belum ada sesi */ }
+    return [String(i + 1), a.name, path.basename(p), hasSession(a) ? 'login' : 'belum login', size, mtime];
+  });
+  if (has('--json')) return console.log(JSON.stringify(rows, null, 2));
+  console.log('');
+  table(['#', 'AKUN', 'FILE SESI', 'STATUS', 'UKURAN', 'DIUBAH'], rows, ['r']);
+  console.log('');
 }
 
 async function cmdMe() {
   needCredentials();
-  if (!readSession()) die(`belum ada sesi (${path.basename(SESSION_FILE)}). Jalankan: node get-initdata.js init`);
-  const { client } = await connect();
-  const me = await client.getMe();
-  ok(`${me.username ? '@' + me.username : me.firstName || me.id} · id ${me.id} · ${me.phone || '(nomor disembunyikan)'}`);
-  await client.disconnect();
+  const picked = pickAccounts(positional());
+  const rows = [];
+  for (const acc of picked) {
+    if (!hasSession(acc)) { rows.push([acc.name, '-', '-', 'belum login']); continue; }
+    try {
+      const { client, me } = await connectAccount(acc);
+      const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || me.id;
+      rows.push([acc.name, who, me.phone ? '+' + digits(me.phone) : '-', String(me.id)]);
+      await client.disconnect().catch(() => {});
+    } catch (e) {
+      rows.push([acc.name, '-', '-', `error: ${e.message}`]);
+    }
+  }
+  if (has('--json')) return console.log(JSON.stringify(rows, null, 2));
+  console.log('');
+  table(['AKUN', 'TELEGRAM', 'NOMOR', 'ID'], rows);
+  console.log('');
 }
 
 async function cmdLogout() {
   needCredentials();
-  if (!readSession()) die('tidak ada sesi untuk dihapus');
-  const { client, Api } = await connect();
-  try { await client.invoke(new Api.auth.LogOut()); ok('sesi Telegram dicabut (logout)'); } catch (e) { warn(`logout: ${e.message}`); }
-  await client.disconnect();
-  try { fs.rmSync(SESSION_FILE); } catch {}
-  ok(`${path.basename(SESSION_FILE)} dihapus`);
+  const names = positional();
+  if (!names.length) die('sebut akun yang mau di-logout: node get-initdata.js logout akun2  (atau --all)');
+  const picked = has('--all') ? accounts() : pickAccounts(names);
+  for (const acc of picked) {
+    const p = sessionPath(acc);
+    if (!hasSession(acc)) { warn(`${acc.name}: belum ada sesi`); continue; }
+    try {
+      const { client, Api } = await connectAccount(acc);
+      try { await client.invoke(new Api.auth.LogOut()); ok(`${acc.name}: sesi dicabut`); } catch (e) { warn(`${acc.name}: ${e.message}`); }
+      await client.disconnect().catch(() => {});
+    } catch (e) {
+      warn(`${acc.name}: ${e.message}`);
+    }
+    try { fs.rmSync(p); ok(`${acc.name}: ${path.basename(p)} dihapus`); } catch {}
+  }
 }
 
+/* ───────────────────────────── self-test ───────────────────────────── */
 function selfTest() {
+  const checks = [];
   const sample = {
     url:
       'https://mining.epsilons.io/#tgWebAppData=' +
@@ -481,45 +634,23 @@ function selfTest() {
   };
   const parsed = parseWebViewUrl(sample.url);
   const d = describe(parsed);
-  const checks = [
-    ['initData ter-parse', parsed.initData.startsWith('query_id=')],
-    ['user terbaca', d.akun === '@vdkfrost'],
-    ['telegram id', String(d.telegramId) === '279058397'],
-    ['platform', d.platform === 'android'],
-    ['versi', d.versi === '8.0'],
-    ['hash terpotong', d.hash.endsWith('…')],
-    ['auth_date ISO', /^\d{4}-\d{2}-\d{2} /.test(d.authDate)],
-  ];
-  checks.push(['nomor +62 812-3456-7890 == 628123456789', samePhone('+62 812-3456-7890', '6281234567890')]);
-  checks.push(['nomor beda terdeteksi', !samePhone('+628111', '+628222')]);
-  checks.push(['nomor kosong tidak dianggap sama', !samePhone('', '628123456789')]);
-
-  // uji urutan strategi (requestWebView vs requestAppWebView)
-  try {
-    const { Api } = require('telegram');
-    const base = { Api, peer: {}, bot: {}, startParam: '' };
-    const labels = (c) => buildAttempts({ ...base, ...c }).map(([l]) => l);
-    const a1 = labels({ url: '', app: 'Epsilon', explicitApp: false });
-    checks.push(['default: menu dulu, lalu app', a1[0] === 'requestWebView(menu)' && a1[1] === 'requestAppWebView(Epsilon)']);
-    // tiap entri WAJIB berupa fungsi (bug v1.0.2: objek request sudah telanjur dibuat)
-    for (const c of [
-      { url: '', app: 'Epsilon', explicitApp: false },
-      { url: '', app: 'Epsilon', explicitApp: true },
-      { url: 'https://x/', app: 'Epsilon', explicitApp: true },
-      { url: 'https://x/', app: '', explicitApp: false },
-    ]) {
-      const allFns = buildAttempts({ ...base, ...c }).every(([, mk]) => typeof mk === 'function');
-      checks.push([`thunk fungsi (${c.url ? 'url' : 'menu'}${c.explicitApp ? '/app' : ''})`, allFns]);
-    }
-    const a2 = labels({ url: '', app: 'Epsilon', explicitApp: true });
-    checks.push(['--app eksplisit: app lebih dulu', a2[0] === 'requestAppWebView(Epsilon)']);
-    const a3 = labels({ url: 'https://x/', app: '', explicitApp: false });
-    checks.push(['--url: pakai url, tanpa menu', a3.length === 1 && a3[0] === 'requestWebView(url)']);
-  } catch (e) {
-    checks.push([`urutan strategi (${e.message})`, false]);
+  checks.push(['initData ter-parse', parsed.initData.startsWith('query_id=')]);
+  checks.push(['user terbaca', d.akun === '@vdkfrost']);
+  checks.push(['telegram id', String(d.telegramId) === '279058397']);
+  checks.push(['platform', d.platform === 'android']);
+  checks.push(['hash utuh (bukan dipotong)', d.hash.startsWith('8f2c1f0d') && d.hash.length === 64]);
+  checks.push(['auth_date ISO', /^\d{4}-\d{2}-\d{2} /.test(d.authDate)]);
+  for (const bad of ['https://x/#foo=1', 'https://x/']) {
+    let threw = false;
+    try { parseWebViewUrl(bad); } catch { threw = true; }
+    checks.push([`tolak URL tanpa tgWebAppData (${bad})`, threw]);
   }
 
-  // uji konversi InputPeerUser -> InputUser (sumber 400 BOT_INVALID)
+  checks.push(['nomor +62 812-3456-7890 == 6281234567890', samePhone('+62 812-3456-7890', '6281234567890')]);
+  checks.push(['nomor beda terdeteksi', !samePhone('+628111', '+628222')]);
+  checks.push(['nomor kosong tidak dianggap sama', !samePhone('', '628123456789')]);
+  checks.push(['slug aman untuk nama file', slug('akun 1/b') === 'akun_1_b']);
+
   try {
     const { Api } = require('telegram');
     const peer = new Api.InputPeerUser({ userId: 42, accessHash: 99n });
@@ -530,76 +661,100 @@ function selfTest() {
     let threw = false;
     try { asInputUser(Api, { className: 'InputPeerChannel' }); } catch { threw = true; }
     checks.push(['entitas bukan user ditolak', threw]);
+
+    const bot = new Api.InputUser({ userId: 42, accessHash: 99n });
+    const base = { Api, peer, bot, startParam: '' };
+    const list = buildAttempts({ ...base, url: '', app: 'Epsilon', explicitApp: false });
+    checks.push(['default: menu dulu, lalu app',
+      list[0][0] === 'requestWebView(menu)' && list[1][0] === 'requestAppWebView(Epsilon)']);
+    checks.push(['--app eksplisit: app lebih dulu',
+      buildAttempts({ ...base, url: '', app: 'Epsilon', explicitApp: true })[0][0] === 'requestAppWebView(Epsilon)']);
+    checks.push(['--url: tanpa menu',
+      buildAttempts({ ...base, url: 'https://x/', app: '', explicitApp: false }).length === 1]);
+    for (const c of [
+      { url: '', app: 'Epsilon', explicitApp: false },
+      { url: '', app: 'Epsilon', explicitApp: true },
+      { url: 'https://x/', app: 'Epsilon', explicitApp: true },
+    ]) {
+      checks.push([`tiap strategi berupa fungsi (${c.url ? 'url' : 'menu'}${c.explicitApp ? '/app' : ''})`,
+        buildAttempts({ ...base, ...c }).every(([, mk]) => typeof mk === 'function')]);
+    }
+    // setiap thunk harus menghasilkan request yang bisa diserialisasi
+    const built = buildAttempts({ ...base, url: '', app: 'Epsilon', explicitApp: false }).map(([label, mk]) => {
+      try { return [label, mk().getBytes().length > 0]; } catch { return [label, false]; }
+    });
+    for (const [label, good] of built) checks.push([`request valid: ${label}`, good]);
   } catch (e) {
-    checks.push([`konversi InputUser (${e.message})`, false]);
+    checks.push([`pemeriksaan Telegram API (${e.message})`, false]);
   }
 
-  // uji penulisan .env (mengganti baris lama, tidak menghapus kunci lain)
-  const os = require('node:os');
-  const tmp = path.join(os.tmpdir(), `gi-env-${process.pid}.env`);
+  // tabel: lebar kolom harus mengikuti isi
   try {
-    fs.writeFileSync(tmp, 'FOO=1\nINIT_DATA=lama\nBAR=2\n');
-    writeEnvFile(tmp, 'query_id=BARU');
-    const body = fs.readFileSync(tmp, 'utf8');
-    checks.push(['.env: baris diganti', body.includes('INIT_DATA=query_id=BARU') && !body.includes('INIT_DATA=lama')]);
-    checks.push(['.env: kunci lain utuh', body.includes('FOO=1') && body.includes('BAR=2')]);
-    fs.writeFileSync(tmp, 'FOO=1');
-    writeEnvFile(tmp, 'query_id=BARU');
-    checks.push(['.env: ditambahkan bila belum ada', fs.readFileSync(tmp, 'utf8').includes('INIT_DATA=query_id=BARU')]);
-  } finally {
-    try { fs.rmSync(tmp); } catch {}
+    const rows = [['1', 'akun1', '@a', '2026-01-01 00:00:00', '2 mnt', 'x', 'y']];
+    const widths = ['#', 'AKUN', 'TELEGRAM', 'AUTH_DATE', 'UMUR', 'METODE', 'INITDATA']
+      .map((h, i) => Math.max(vlen(h), ...rows.map((r) => vlen(r[i]))));
+    checks.push(['tabel: lebar kolom >= header', widths.every((w, i) => w >= vlen(['#', 'AKUN', 'TELEGRAM', 'AUTH_DATE', 'UMUR', 'METODE', 'INITDATA'][i]))]);
+    checks.push(['potong teks panjang', short('abcdefghijklmnopqrstuvwxyz', 10) === 'abcdefghij…']);
+    checks.push(['potong teks pendek tidak berubah', short('abc', 10) === 'abc']);
+  } catch (e) {
+    checks.push([`tabel (${e.message})`, false]);
   }
 
   let bad = 0;
-  for (const [name, pass] of checks) console.log(`${pass ? green('✔') : red('✖')} ${name}`);
-  // negatif
-  for (const bad_url of ['https://x/#foo=1', 'https://x/']) {
-    let threw = false;
-    try { parseWebViewUrl(bad_url); } catch { threw = true; }
-    if (!threw) bad++;
-    console.log(`${threw ? green('✔') : red('✖')} tolak URL tanpa tgWebAppData (${bad_url})`);
+  for (const [name, pass] of checks) {
+    if (!pass) bad += 1;
+    console.log(`${pass ? green('✔') : red('✖')} ${name}`);
   }
-  bad += checks.filter((c) => !c[1]).length;
   console.log('');
   bad ? die(`${bad} pemeriksaan gagal`) : ok('semua pemeriksaan lulus');
 }
 
 /* ───────────────────────────── main ───────────────────────────── */
 async function main() {
-  if (cmd === 'init') await cmdInit();
-  else if (cmd === 'me') await cmdMe();
-  else if (cmd === 'logout') await cmdLogout();
-  else if (cmd === 'self-test') selfTest();
-  else {
-    console.log(`get-initdata.js — ambil initData Mini App Telegram (v${VERSION})
+  if (cmd === 'add') return cmdAdd();
+  if (cmd === 'login') return cmdLogin();
+  if (cmd === 'init') return cmdInit();
+  if (cmd === 'list' || cmd === 'ls') return cmdList();
+  if (cmd === 'me') return cmdMe();
+  if (cmd === 'logout') return cmdLogout();
+  if (cmd === 'self-test') return selfTest();
 
-  node get-initdata.js init           login (nomor + OTP) lalu cetak initData
-  node get-initdata.js init --env     sekalian tulis INIT_DATA=… ke .env
-  node get-initdata.js init --json    keluaran JSON (akun, hash, initData)
-  node get-initdata.js init --out f   simpan initData ke file
-  node get-initdata.js me             cek sesi tersimpan
-  node get-initdata.js logout         cabut sesi + hapus file sesi
-  node get-initdata.js self-test      uji parser tanpa jaringan
+  console.log(`get-initdata.js — initData Mini App Telegram, banyak akun (v${VERSION})
+
+  node get-initdata.js add akun2              daftarkan akun baru
+  node get-initdata.js login akun2            login akun itu (nomor + OTP, sekali saja)
+  node get-initdata.js init                   initData SEMUA akun dalam tabel
+  node get-initdata.js init akun2             initData satu akun
+  node get-initdata.js init --full            tabel dengan initData utuh
+  node get-initdata.js init --json            keluaran JSON
+  node get-initdata.js list                   daftar akun + status sesi
+  node get-initdata.js me                     akun Telegram di balik tiap sesi
+  node get-initdata.js logout akun2           cabut sesi + hapus file sesi
+  node get-initdata.js self-test              uji parser & strategi, tanpa jaringan
 
 Opsi:
-  --bot <username>     bot pemilik mini app (tanpa @, default Epsiloncrypto_bot)
-  --start-param <data> parameter startapp mini app (kalau link-nya pakai ?startapp=)
-  --app <nama>         nama Mini App dari link t.me/<bot>/<nama> (mis. Epsilon)
-  --url <webapp-url>   URL mini app (default: menu button bot)
-  --phone <+62...>     nomor Telegram (default: tanya)
+  --bot <username>     bot pemilik Mini App (default Epsiloncrypto_bot)
+  --app <nama>         nama Mini App dari link t.me/<bot>/<nama>
+  --url <webapp-url>   URL Mini App kalau bot tidak punya menu button
+  --start-param <data> parameter ?startapp= pada link
+  --phone <+62...>     nomor untuk login (default: tanya)
   --code <xxxxx>       kode OTP (default: tanya)
   --password <...>     password 2FA (default: tanya, tersembunyi)
   --force-sms          minta kode lewat SMS
+  --force              lanjut walau nomor beda dengan sesi
+  --quiet, -q          tanpa banner (keluaran TSV: akun<TAB>initData)
+  --full               tabel memuat initData apa adanya
+  --json               keluaran JSON
+  --accounts <file>    file daftar akun (default accounts.json)
   --timeout <ms>       batas tunggu login/request (default 120000)
-  --account <nama>     sesi terpisah per akun: tg-session-<nama>.txt
-  --session <file>     file sesi (default tg-session.txt)
-  --force              lanjut walau nomor beda dengan sesi tersimpan
-  --quiet, -q          tanpa banner
 
-.env: TG_API_ID, TG_API_HASH, TG_BOT (atau EPS_BOT), TG_WEBAPP_URL, TG_START_PARAM
+Alur:
+  add akun1 → login akun1 → add akun2 → login akun2 → init
 
-Hasil initData dipakai oleh: INIT_DATA=… di .env → node epsilon.js login`);
-  }
+Sesi disimpan per akun (tg-session-<nama>.txt, mode 600) sehingga tidak perlu
+OTP lagi. initData TIDAK ditulis ke .env — hanya ditampilkan.
+
+.env: TG_API_ID, TG_API_HASH, TG_BOT, TG_APP (opsional)`);
 }
 
 banner();

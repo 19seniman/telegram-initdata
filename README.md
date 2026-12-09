@@ -1,26 +1,24 @@
-# get-initdata.js — ambil initData Mini App Telegram (tanpa pihak ketiga)
+# get-initdata.js — initData Mini App Telegram, multi-akun
 
-Login sebagai akun Telegram sendiri (nomor + OTP), lalu script meminta webview ke bot dan
-membaca `tgWebAppData` dari URL yang dikembalikan. Hasilnya satu string `initData` yang siap
-dipakai untuk login ke backend Mini App mana pun. Tidak ada server perantara — semua jalan lokal.
+Login sebagai akun Telegram sendiri (nomor + OTP, cukup sekali per akun), lalu script meminta
+webview ke bot dan membaca `tgWebAppData` dari URL yang dikembalikan. Hasilnya ditampilkan dalam
+tabel — satu baris per akun. Tidak ada server perantara, dan initData **tidak** ditulis ke `.env`.
 
 ```
 ┌──────────────────────────────────────────────┐
-│  T E L E G R A M   initData helper           │
+│  T E L E G R A M   initData · multi-akun     │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v1.1.0                             │
+│  build    v2.0.0                             │
 └──────────────────────────────────────────────┘
 ```
 
 ## 1. Ambil `api_id` & `api_hash`
 
 ```bash
-# buka di browser, login nomor Telegram
+# login pakai nomor Telegram, lalu buat app
 https://my.telegram.org  →  API development tools  →  Create new application
 ```
-
-Simpan dua nilai itu: `api_id` (angka) dan `api_hash` (32 karakter hex).
 
 ## 2. Clone & pasang
 
@@ -43,67 +41,84 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
 TG_BOT=Epsiloncrypto_bot
 ```
 
-## 4. Ambil initData
+## 4. Daftarkan akun & login sekali per akun
 
 ```bash
-node get-initdata.js init --env
+node get-initdata.js add akun1
+node get-initdata.js login akun1
 ```
 
-Alurnya: nomor Telegram → kode OTP yang masuk di aplikasi Telegram → password 2FA (kalau aktif)
-→ script memanggil `messages.requestWebView`, mengambil `tgWebAppData`, lalu menulis
-`INIT_DATA=` ke `.env`. Sesi disimpan di `tg-session.txt` (mode 600), jadi pemanggilan
-berikutnya tidak minta OTP lagi.
+Ulangi untuk akun kedua dan seterusnya:
+
+```bash
+node get-initdata.js add akun2
+node get-initdata.js login akun2
+```
+
+Tiap login minta nomor + OTP sekali. Setelah itu sesi disimpan di `tg-session-<nama>.txt`
+(mode 600), jadi pemanggilan berikutnya tidak minta OTP lagi.
+
+## 5. Ambil initData semua akun
+
+```bash
+node get-initdata.js init
+```
+
+```
+┌───┬───────┬────────────┬──────────────────────┬────────┬───────────────────────────┬───────────────────────────────┐
+│ # │ AKUN  │ TELEGRAM   │ AUTH_DATE            │ UMUR   │ METODE                    │ INITDATA                      │
+├───┼───────┼────────────┼──────────────────────┼────────┼───────────────────────────┼───────────────────────────────┤
+│ 1 │ akun1 │ @Camvero12 │ 2026-12-09 15:12:04Z │ 2 mnt  │ requestAppWebView(Epsilo… │ query_id=AAHdF6IQAAAAA…7b4c3e │
+│ 2 │ akun2 │ @budi_s    │ 2026-12-09 15:20:11Z │ baru   │ requestAppWebView(Epsilo… │ query_id=AAHxYzabc&has…1b77cd │
+└───┴───────┴────────────┴──────────────────────┴────────┴───────────────────────────┴───────────────────────────────┘
+
+  initData lengkap:
+  akun1      query_id=AAHdF6IQAAAAAN0XohDhrOrc&user=…&auth_date=…&hash=…
+  akun2      query_id=AAHxYzabc…&user=…&auth_date=…&hash=…
+```
 
 ## Perintah
 
 ```bash
-node get-initdata.js init                 # cetak initData + ringkasan akun
-node get-initdata.js init --env           # sekalian tulis INIT_DATA= ke .env
-node get-initdata.js init --json          # keluaran JSON
-node get-initdata.js init --out id.txt    # simpan ke file
-node get-initdata.js init --quiet > id.txt  # mode pipe: hanya baris initData
-node get-initdata.js me                   # cek sesi tersimpan
-node get-initdata.js logout               # cabut sesi + hapus file sesi
-node get-initdata.js self-test            # uji parser & penulisan .env, tanpa jaringan
+node get-initdata.js add akun3          # daftarkan akun
+node get-initdata.js login akun3        # login akun itu (nomor + OTP, sekali)
+node get-initdata.js init               # tabel initData semua akun
+node get-initdata.js init akun3         # satu akun saja
+node get-initdata.js init --full        # tabel dengan initData utuh
+node get-initdata.js init --json        # keluaran JSON
+node get-initdata.js list               # daftar akun + status sesi
+node get-initdata.js me                 # akun Telegram di balik tiap sesi
+node get-initdata.js logout akun3       # cabut sesi + hapus file sesi
+node get-initdata.js self-test          # uji parser & strategi, tanpa jaringan
 ```
 
 | Opsi | Arti |
 |---|---|
-| `--bot <username>` | bot pemilik Mini App (tanpa `@`) |
-| `--url <webapp-url>` | URL Mini App kalau bot tidak punya menu button |
+| `--bot <username>` | bot pemilik Mini App (default `Epsiloncrypto_bot`) |
 | `--app <nama>` | nama Mini App dari link `t.me/<bot>/<nama>` (mis. `Epsilon`) |
-| `--start-param <data>` | nilai `?startapp=` pada link Mini App |
-| `--phone <+62…>` | nomor Telegram (default: ditanya) |
-| `--code <xxxxx>` | kode OTP (default: ditanya) |
-| `--password <…>` | password 2FA (default: ditanya, tersembunyi) |
+| `--url <webapp-url>` | URL Mini App kalau bot tidak punya menu button |
+| `--start-param <data>` | nilai `?startapp=` pada link |
+| `--phone` `--code` `--password` | isi otomatis kalau tidak mau ditanya |
 | `--force-sms` | minta kode lewat SMS |
-| `--timeout <ms>` | batas tunggu login/request (default 120000) |
-| `--session <file>` | file sesi (default `tg-session.txt`) |
-| `--quiet`, `-q` | tanpa banner |
+| `--force` | lanjut walau nomor beda dengan sesi |
+| `--json` / `--full` | keluaran JSON / tabel tanpa pemotongan |
+| `--quiet`, `-q` | tanpa banner; keluaran TSV `akun<TAB>initData` |
+| `--accounts <file>` | file daftar akun (default `accounts.json`) |
+| `--timeout <ms>` | batas tunggu (default 120000) |
 
-## Beberapa akun Telegram
-
-Sesi login disimpan di file (`tg-session.txt`), dan **sesi tersimpan selalu dipakai lebih dulu**.
-Mengganti `TG_API_ID` / `TG_API_HASH` tidak mengganti akun — keduanya identitas *aplikasi*,
-bukan akun. Jadi kalau akun kedua masih menghasilkan initData akun pertama, itu karena sesinya
-masih sesi akun pertama.
-
-Pakai sesi terpisah per akun:
+Dengan `--quiet` (atau kalau output dipipe) hasilnya baris `akun<TAB>initData`, enak diproses
+script lain:
 
 ```bash
-node get-initdata.js init --account akun2 --env    # sesi: tg-session-akun2.txt
-node get-initdata.js init --account akun3 --env    # sesi: tg-session-akun3.txt
+node get-initdata.js init --quiet | while IFS=$'\t' read -r akun data; do echo "$akun → ${#data} char"; done
 ```
 
-Perintah lain juga menerima `--account`, jadi tiap akun bisa dicek/di-logout sendiri:
+## Kenapa sesi penting
 
-```bash
-node get-initdata.js me --account akun2
-node get-initdata.js logout --account akun2
-```
-
-Kalau `--phone` tidak cocok dengan akun pada sesi tersimpan, script berhenti dengan pesan jelas
-(tidak diam-diam memakai akun lama). Paksa dengan `--force` kalau memang itu yang diinginkan.
+Sesi tersimpan **selalu dipakai lebih dulu**. Mengganti `TG_API_ID`/`TG_API_HASH` tidak mengganti
+akun — keduanya identitas *aplikasi*, bukan akun. Karena itu tiap akun punya file sesi sendiri.
+Kalau `--phone` tidak cocok dengan akun pada sesi, script berhenti dengan pesan jelas (bukan
+diam-diam memakai akun lama); paksa dengan `--force`.
 
 ## Bot lain
 
@@ -111,28 +126,33 @@ Script ini tidak terikat satu proyek. Ganti bot dengan `--bot <username>` atau `
 Syaratnya: bot punya Mini App aktif, dan akunmu sudah pernah membuka app-nya.
 
 ```bash
-node get-initdata.js init --bot namabotlain --env
+node get-initdata.js init --bot namabotlain
+node get-initdata.js init --bot x --app NamaApp
 node get-initdata.js init --bot x --url https://app.contoh.com/
-node get-initdata.js init --bot x --start-param kode123
 ```
 
-Hasil `initData` bersifat **per-bot**: ditandatangani HMAC dengan token bot itu sendiri, jadi
-tidak bisa dipakai di backend bot lain.
+Mini App **bernama** (`t.me/<bot>/<nama>`) dibuka lewat `messages.requestAppWebView`; yang punya
+menu button lewat `messages.requestWebView`. Script mencoba keduanya otomatis dan melaporkan jalur
+mana yang berhasil pada kolom `METODE`.
 
 ## Keamanan
 
-- `tg-session.txt` setara login penuh akun Telegram. Jangan dibagikan; pakai `logout` kalau selesai.
+- `tg-session-*.txt` setara login penuh akun Telegram. Jangan dibagikan; `logout` kalau selesai.
 - `initData` juga kredensial: siapa pun yang memegangnya bisa login ke akun Mini App itu selama
-  masa berlakunya. Ambil tepat sebelum dipakai, jangan disimpan berhari-hari.
+  masa berlakunya. Ambil tepat sebelum dipakai.
 - `api_id`/`api_hash` milikmu sendiri — jangan pakai milik orang lain.
-- Script hanya membaca initData. Tidak ada transfer, tidak ada perubahan data di sisi Telegram.
+- `accounts.json`, `.env`, dan semua `tg-session*.txt` sudah masuk `.gitignore`.
 
 ## Riwayat
 
 | Versi | Isi |
 |---|---|
-| 1.0.0 | rilis awal — login MTProto, `RequestWebView`, parser initData, tulis `.env` |
-| 1.0.1 | perbaiki `400 BOT_INVALID`: field `bot` harus `InputUser`, `getInputEntity()` mengembalikan `InputPeerUser`. Tambah pesan error yang menuntun + uji otomatis. |
+| 2.0.0 | multi-akun: `add`/`login`/`init`/`list`/`me`/`logout`, tabel per akun, initData tidak lagi ditulis ke `.env`, sesi per akun |
+| 1.1.0 | sesi per akun (`--account`), tolak `--phone` yang tidak cocok dengan sesi |
+| 1.0.3 | perbaiki `make is not a function` di jalur `requestAppWebView` |
+| 1.0.2 | dukung Mini App bernama via `requestAppWebView` + fallback otomatis |
+| 1.0.1 | perbaiki `400 BOT_INVALID` (`bot` harus `InputUser`) |
+| 1.0.0 | rilis awal |
 
 ## Lisensi
 
