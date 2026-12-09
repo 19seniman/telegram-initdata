@@ -1,0 +1,14 @@
+{
+  "name": "telegram-initdata",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ambil initData (query) Mini App Telegram lewat login akun sendiri — nomor + OTP, tanpa pihak ketiga",
+  "main": "get-initdata.js",
+  "scripts": {
+    "start": "node get-initdata.js init --env",
+    "self-test": "node get-initdata.js self-test"
+  },
+  "dependencies": {
+    "telegram": "^2.26.22"
+  }
+}
