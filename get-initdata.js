@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
-const VERSION = '1.0.3';
+const VERSION = '1.1.0';
 
 // GramJS menulis log [INFO]/[DEBUG] miliknya ke stdout — mengotori output yang dipipe.
 // Saring hanya baris berformat log GramJS; keluaran kita sendiri tidak pernah berbentuk itu.
@@ -215,7 +215,17 @@ function writeEnvFile(file, value) {
 }
 
 /* ───────────────────────────── kredensial ───────────────────────────── */
-const SESSION_FILE = path.resolve(HERE, arg('--session') || ENV.TG_SESSION_FILE || 'tg-session.txt');
+const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
+const samePhone = (a, b) => !!digits(a) && !!digits(b) && digits(a) === digits(b);
+
+const ACCOUNT = arg('--account') || '';
+const SESSION_FILE = path.resolve(
+  HERE,
+  arg('--session') ||
+    (ACCOUNT ? `tg-session-${ACCOUNT.replace(/[^A-Za-z0-9._-]/g, '_')}.txt` : '') ||
+    ENV.TG_SESSION_FILE ||
+    'tg-session.txt',
+);
 const API_ID = Number(arg('--api-id') || ENV.TG_API_ID || 0);
 const API_HASH = arg('--api-hash') || ENV.TG_API_HASH || '';
 // Bot apa pun yang punya Mini App bisa dipakai: --bot <username>, atau TG_BOT di .env.
@@ -332,7 +342,22 @@ async function cmdInit() {
   needCredentials();
   const { client, Api } = await connect();
   const me = await client.getMe();
-  ok(`login sebagai ${me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || me.id}`);
+  const who = me.username ? '@' + me.username : [me.firstName, me.lastName].filter(Boolean).join(' ') || String(me.id);
+  ok(`login sebagai ${who}`);
+
+  // Sesi tersimpan menentukan SIAPA yang login. Ganti api_id/api_hash tidak mengganti akun.
+  const wantPhone = arg('--phone') || ENV.TG_PHONE || '';
+  const havePhone = digits(me.phone);
+  if (digits(wantPhone) && havePhone && !samePhone(wantPhone, havePhone) && !has('--force')) {
+    await client.disconnect().catch(() => {});
+    die(
+      `sesi ${path.basename(SESSION_FILE)} milik ${who} (+${havePhone}), bukan nomor yang diminta (+${digits(wantPhone)}).\n` +
+        `  Sesi tersimpan selalu dipakai lebih dulu — api_id/api_hash tidak menentukan akun.\n` +
+        `  Pakai sesi terpisah: node get-initdata.js init --account akun2 --env\n` +
+        `  Atau hapus dulu:   node get-initdata.js logout`,
+    );
+  }
+  if (!havePhone && me.phone) warn(`nomor akun tidak terbaca dari sesi; akun: ${who}`);
 
   let peer, botUser;
   try {
@@ -393,6 +418,7 @@ async function cmdInit() {
   } else {
     const rows = [
       ['akun', d.akun],
+      ['sesi', `${path.basename(SESSION_FILE)}${me.phone ? ' · +' + String(me.phone) : ''}`],
       ['telegram id', String(d.telegramId)],
       ['auth_date', `${d.authDate} (${d.umurMenit ?? '?'} menit lalu)`],
       ['query_id', d.queryId],
@@ -464,6 +490,10 @@ function selfTest() {
     ['hash terpotong', d.hash.endsWith('…')],
     ['auth_date ISO', /^\d{4}-\d{2}-\d{2} /.test(d.authDate)],
   ];
+  checks.push(['nomor +62 812-3456-7890 == 628123456789', samePhone('+62 812-3456-7890', '6281234567890')]);
+  checks.push(['nomor beda terdeteksi', !samePhone('+628111', '+628222')]);
+  checks.push(['nomor kosong tidak dianggap sama', !samePhone('', '628123456789')]);
+
   // uji urutan strategi (requestWebView vs requestAppWebView)
   try {
     const { Api } = require('telegram');
@@ -561,7 +591,9 @@ Opsi:
   --password <...>     password 2FA (default: tanya, tersembunyi)
   --force-sms          minta kode lewat SMS
   --timeout <ms>       batas tunggu login/request (default 120000)
+  --account <nama>     sesi terpisah per akun: tg-session-<nama>.txt
   --session <file>     file sesi (default tg-session.txt)
+  --force              lanjut walau nomor beda dengan sesi tersimpan
   --quiet, -q          tanpa banner
 
 .env: TG_API_ID, TG_API_HASH, TG_BOT (atau EPS_BOT), TG_WEBAPP_URL, TG_START_PARAM

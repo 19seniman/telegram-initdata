@@ -9,7 +9,7 @@ dipakai untuk login ke backend Mini App mana pun. Tidak ada server perantara —
 │  T E L E G R A M   initData helper           │
 │  project  Mini App · login MTProto           │
 │  author   19Seniman                          │
-│  build    v1.0.3                             │
+│  build    v1.1.0                             │
 └──────────────────────────────────────────────┘
 ```
 
@@ -80,6 +80,30 @@ node get-initdata.js self-test            # uji parser & penulisan .env, tanpa j
 | `--timeout <ms>` | batas tunggu login/request (default 120000) |
 | `--session <file>` | file sesi (default `tg-session.txt`) |
 | `--quiet`, `-q` | tanpa banner |
+
+## Beberapa akun Telegram
+
+Sesi login disimpan di file (`tg-session.txt`), dan **sesi tersimpan selalu dipakai lebih dulu**.
+Mengganti `TG_API_ID` / `TG_API_HASH` tidak mengganti akun — keduanya identitas *aplikasi*,
+bukan akun. Jadi kalau akun kedua masih menghasilkan initData akun pertama, itu karena sesinya
+masih sesi akun pertama.
+
+Pakai sesi terpisah per akun:
+
+```bash
+node get-initdata.js init --account akun2 --env    # sesi: tg-session-akun2.txt
+node get-initdata.js init --account akun3 --env    # sesi: tg-session-akun3.txt
+```
+
+Perintah lain juga menerima `--account`, jadi tiap akun bisa dicek/di-logout sendiri:
+
+```bash
+node get-initdata.js me --account akun2
+node get-initdata.js logout --account akun2
+```
+
+Kalau `--phone` tidak cocok dengan akun pada sesi tersimpan, script berhenti dengan pesan jelas
+(tidak diam-diam memakai akun lama). Paksa dengan `--force` kalau memang itu yang diinginkan.
 
 ## Bot lain
 
